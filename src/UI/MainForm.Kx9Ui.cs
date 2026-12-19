@@ -18,6 +18,7 @@ namespace MediaAudioExtractor
         private Control[] _rowA, _rowB;
         private Panel _colLeft, _colCenter, _colRight;
         private KxRoot _root;
+        private Panel _content;
 
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
@@ -45,9 +46,12 @@ namespace MediaAudioExtractor
             _root = root;
             root.Dock = DockStyle.Fill;
             root.BackColor = Color.Transparent;
-            // 内容有最小尺寸；窗口更小时出现滚动条，而不是挤压重叠
-            root.AutoScroll = true;
-            root.Scroll += delegate { LayoutWindowKeys(1f); };
+
+            // 滚动只作用于内容区：窗口键固定在机壳顶栏，不随内容滚动
+            _content = new Panel();
+            _content.BackColor = Color.Transparent;
+            _content.AutoScroll = true;
+            root.Controls.Add(_content);
 
             int colH = Math.Max(720, ClientSize.Height - 92);
             _colLeft = MakeColumn(ColLeftW, colH);
@@ -59,9 +63,9 @@ namespace MediaAudioExtractor
             BuildRightColumn(_colRight);
             BuildCenterColumn(_colCenter);
 
-            root.Controls.Add(_colCenter);
-            root.Controls.Add(_colRight);
-            root.Controls.Add(_colLeft);
+            _content.Controls.Add(_colCenter);
+            _content.Controls.Add(_colRight);
+            _content.Controls.Add(_colLeft);
 
             // 自绘窗口键（放在 root 顶部右侧，标题区其余部分可拖动）
             _btnWinMin = MakeKey("–", 0, 12, 30, 22);
@@ -111,6 +115,9 @@ namespace MediaAudioExtractor
                 WindowState = FormWindowState.Maximized;
             }
         }
+
+        // KxRoot 双击标题区时调用（root 是子控件，不能直接依赖系统 caption 处理）
+        internal void ProbeToggleMaximize() { OnToggleMaximize(); }
 
         private static Panel MakeColumn(int width, int height)
         {
@@ -629,12 +636,10 @@ namespace MediaAudioExtractor
         {
             if (_btnWinClose == null || _root == null) { return; }
             int kw = _btnWinClose.Width;
-            int dy = _root.AutoScrollPosition.Y;   // 滚动时保持窗口键可见（值为负）
-            int dx = _root.AutoScrollPosition.X;
-            int right = _root.ClientSize.Width + dx - Px(24, s);
-            _btnWinClose.Location = new Point(right - kw, Px(12, s) + dy);
-            _btnWinMax.Location = new Point(_btnWinClose.Left - Px(6, s) - kw, Px(12, s) + dy);
-            _btnWinMin.Location = new Point(_btnWinMax.Left - Px(6, s) - kw, Px(12, s) + dy);
+            int right = _root.ClientSize.Width - Px(24, s);
+            _btnWinClose.Location = new Point(right - kw, Px(12, s));
+            _btnWinMax.Location = new Point(_btnWinClose.Left - Px(6, s) - kw, Px(12, s));
+            _btnWinMin.Location = new Point(_btnWinMax.Left - Px(6, s) - kw, Px(12, s));
         }
 
         private void LayoutKx9()
@@ -642,15 +647,24 @@ namespace MediaAudioExtractor
             if (_wavePanel == null || _wave == null) { return; }
             float s = UiScale();
 
-            // 三列：内容保持最小尺寸，窗口更小时由 root 的 AutoScroll 提供滚动条
-            int colH = Math.Max(Px(720, s), ClientSize.Height - Px(92, s));
+            // 内容区：三列保持最小尺寸，窗口更小时由 _content 的 AutoScroll 提供滚动条
+            int headerH = Px(56, s);
+            int footerH = Px(36, s);
+            int contentH = Math.Max(0, ClientSize.Height - headerH - footerH);
+            _content.SetBounds(0, headerH, ClientSize.Width, contentH);
+            int colH = Math.Max(Px(720, s), contentH);
             int centerW = Math.Max(Px(576, s),
-                ClientSize.Width - Px(52, s) - Px(ColLeftW, s) - Px(ColRightW, s));
-            _colLeft.SetBounds(Px(28, s), Px(56, s), Px(ColLeftW, s), colH);
-            _colCenter.SetBounds(_colLeft.Left + _colLeft.Width, Px(56, s), centerW, colH);
-            _colRight.SetBounds(_colCenter.Left + centerW, Px(56, s), Px(ColRightW, s), colH);
-            if (_root != null) { _root.CaptionHeight = Px(56, s); }
+                _content.ClientSize.Width - Px(52, s) - Px(ColLeftW, s) - Px(ColRightW, s));
+            _colLeft.SetBounds(Px(28, s), 0, Px(ColLeftW, s), colH);
+            _colCenter.SetBounds(_colLeft.Left + _colLeft.Width, 0, centerW, colH);
+            _colRight.SetBounds(_colCenter.Left + centerW, 0, Px(ColRightW, s), colH);
+            if (_root != null) { _root.CaptionHeight = headerH; }
             LayoutWindowKeys(s);
+            // 内容完全放得下时把滚动位置归零，避免缩放来回后残留偏移
+            if (_content.ClientSize.Width >= _colRight.Right && _content.ClientSize.Height >= colH)
+            {
+                _content.AutoScrollPosition = Point.Empty;
+            }
 
             // 走纸区
             int pw = _wavePanel.ClientSize.Width;

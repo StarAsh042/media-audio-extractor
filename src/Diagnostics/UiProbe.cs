@@ -70,6 +70,13 @@ namespace MediaAudioExtractor
                             "（实际 " + f.ClientSize.Width + " x " + f.ClientSize.Height + "）", report);
             }
 
+            // 缩小后再放大：AutoScroll 的滚动位置不应残留
+            f.Size = new Size(1000, 680);
+            Pump(300);
+            f.Size = new Size(1400, 900);
+            Pump(300);
+            Snapshot(f, "缩小后再放大 " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
+
             f.Close();
             Emit(report.ToString(), png);
             return _layoutBad == 0 ? 0 : 1;
@@ -757,6 +764,16 @@ namespace MediaAudioExtractor
             try { using (Graphics g = f.CreateGraphics()) { dpi = g.DpiX; } }
             catch (Exception) { }
             sb.AppendLine("=== " + title + " ===  font=" + f.Font.Name + "  dpi=" + dpi);
+            foreach (Control top in f.Controls)
+            {
+                ScrollableControl sc = top as ScrollableControl;
+                if (sc != null && sc.AutoScroll)
+                {
+                    sb.AppendLine("  [scroll] AutoScrollPosition=" + sc.AutoScrollPosition +
+                                  " DisplayRectangle=" + sc.DisplayRectangle +
+                                  " ClientSize=" + sc.ClientSize);
+                }
+            }
             foreach (Control top in f.Controls)
             {
                 _layoutBad += SnapshotControl(top, f.ClientRectangle, sb);

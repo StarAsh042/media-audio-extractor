@@ -942,25 +942,25 @@ namespace MediaAudioExtractor
     }
 
     // ------------------------------------------------------------------
-    //  无边框窗体根面板：标题区可拖动、边缘可缩放（子控件处理自己的区域）
+    //  无边框窗体根面板：标题区可拖动、边缘可缩放
+    //  子控件里的 WM_NCHITTEST 结果不足以驱动顶层窗口，因此在按下时
+    //  主动向窗体发送 WM_NCLBUTTONDOWN（HTCAPTION / HTLEFT …）。
     // ------------------------------------------------------------------
     internal sealed class KxRoot : Panel
     {
         public int CaptionHeight = 56;
         public int ResizeEdge = 6;
 
-        protected override void WndProc(ref Message m)
-        {
-            base.WndProc(ref m);
-            if (m.Msg == 0x0084)   // WM_NCHITTEST
-            {
-                int lp = m.LParam.ToInt32();
-                Point p = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
-                m.Result = (IntPtr)HitTest(p);
-            }
-        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
-        private int HitTest(Point p)
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        private const int WM_NCLBUTTONDOWN = 0x00A1;
+
+        /// <summary>把客户区坐标转换为非客户区命中码（1=客户区）。</summary>
+        public int HitTest(Point p)
         {
             bool left = p.X < ResizeEdge;
             bool right = p.X >= ClientSize.Width - ResizeEdge;
@@ -976,6 +976,37 @@ namespace MediaAudioExtractor
             if (bottom) { return 15; }           // HTBOTTOM
             if (p.Y >= 0 && p.Y < CaptionHeight) { return 2; }  // HTCAPTION
             return 1;                           // HTCLIENT
+        }
+
+        private bool BeginSystemDrag(Point client)
+        {
+            int hit = HitTest(client);
+            if (hit == 1) { return false; }
+            Form f = FindForm();
+            if (f == null) { return false; }
+            Point sp = PointToScreen(client);
+            IntPtr lp = (IntPtr)((sp.Y << 16) | (sp.X & 0xFFFF));
+            ReleaseCapture();
+            SendMessage(f.Handle, WM_NCLBUTTONDOWN, (IntPtr)hit, lp);
+            return true;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && BeginSystemDrag(e.Location)) { return; }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnDoubleClick(EventArgs e)
+        {
+            Point p = PointToClient(MousePosition);
+            if (p.Y >= 0 && p.Y < CaptionHeight && HitTest(p) == 2)
+            {
+                Form f = FindForm();
+                MainForm mf = f as MainForm;
+                if (mf != null) { mf.ProbeToggleMaximize(); return; }
+            }
+            base.OnDoubleClick(e);
         }
     }
 
