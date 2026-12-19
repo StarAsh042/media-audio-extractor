@@ -1,0 +1,706 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace MediaAudioExtractor
+{
+    internal sealed partial class MainForm : Form
+    {
+        // 第 1 步
+        private TextBox _txtUrl;
+        private Button _btnPaste;
+        private ComboBox _cmbQuality;
+        private TextBox _txtOut;
+        private Button _btnBrowse;
+        private Button _btnDownload;
+        private Button _btnVideo;
+        private Button _btnCancel;
+        private FlatProgress _barDown;
+        private Label _lblDownStatus;
+
+        // 第 2 步
+        private WaveformView _wave;
+        private Button _btnPlay;
+        private Button _btnStop;
+        private Button _btnAudition;
+        private Button _btnMarkStart;
+        private Button _btnMarkEnd;
+        private Label _lblTime;
+        private NumericUpDown _numStart;
+        private NumericUpDown _numEnd;
+        private Label _lblSelLen;
+        private Button _btnSelectAll;
+
+        // 第 3 步
+        private ComboBox _cmbFormat;
+        private TextBox _txtName;
+        private Button _btnExport;
+        private Label _lblExportStatus;
+
+        private TextBox _txtLog;
+
+        private readonly Extractor _engine = new Extractor();
+        private readonly Player _player = new Player();
+        private readonly System.Windows.Forms.Timer _ticker = new System.Windows.Forms.Timer();
+
+        private AudioSession _session;
+        private string _workDir;
+        private float[] _fullPeaks;
+        private int _peakReloadCount;      // 自检用：包络重算（读盘）次数
+        private volatile bool _busy;
+        private volatile bool _cancel;
+        private bool _syncing;
+        private bool _nameDirty;
+        private string _lastFile;
+
+        public MainForm()
+        {
+            BuildUi();
+            AllowDrop = true;
+            DragEnter += delegate(object s, DragEventArgs e)
+            {
+                if (e.Data == null) { return; }
+                if (e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                    e.Data.GetDataPresent(DataFormats.Text)) { e.Effect = DragDropEffects.Copy; }
+            };
+            DragDrop += delegate(object s, DragEventArgs e)
+            {
+                if (e.Data == null) { return; }
+                // 从资源管理器拖进来的文件走 FileDrop，拖链接文本走 Text
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                    if (files != null && files.Length > 0) { _txtUrl.Text = files[0]; }
+                }
+                else if (e.Data.GetDataPresent(DataFormats.Text))
+                {
+                    _txtUrl.Text = Convert.ToString(e.Data.GetData(DataFormats.Text));
+                }
+            };
+
+            // 输入是本地文件还是网址，决定按钮文案与「音质」是否可用
+            _txtUrl.TextChanged += delegate(object s, EventArgs e) { UpdateSourceMode(); };
+
+            string def = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
+            if (string.IsNullOrEmpty(def) || !Directory.Exists(def))
+            {
+                def = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            }
+            _txtOut.Text = def;
+
+            _ticker.Interval = 80;
+            _ticker.Tick += OnTick;
+
+            ApplyTheme(Theme.Current());
+            SetBusy(false);
+            UpdateUiState();
+            _lblDownStatus.Text = "正在准备内置组件（首次运行需解压约 100 MB）…";
+            ThreadPool.QueueUserWorkItem(delegate { PrepareTools(); });
+        }
+
+        // ---------------- 界面搭建 ----------------
+        private void BuildUi()
+        {
+            Font uiFont;
+            try { uiFont = new Font("Microsoft YaHei UI", 9F); }
+            catch (Exception) { uiFont = SystemFonts.DefaultFont; }
+
+            SuspendLayout();
+            Text = "视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
+            Font = uiFont;
+            ClientSize = new Size(960, 680);
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new Size(940, 690);
+            BackColor = Color.FromArgb(247, 248, 250);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch (Exception) { }
+
+            // ---------- 第 1 步 ----------
+            GroupBox g1 = MakeGroup("第 1 步 · 获取完整音频（粘贴网址，或选择/拖入本地文件）", 12, 10, 936, 128);
+
+            Label l1 = MakeLabel("网址/文件：", 16, 28);
+            _txtUrl = new TextBox();
+            _txtUrl.Location = new Point(100, 25);
+            _txtUrl.Size = new Size(596, 23);
+            _txtUrl.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _btnPaste = MakeButton("粘贴链接/路径", 708, 24, 120, 25, AnchorStyles.Top | AnchorStyles.Right);
+            _btnPaste.Click += OnPaste;
+
+            Label l2 = MakeLabel("音质：", 16, 60);
+            _cmbQuality = new ComboBox();
+            _cmbQuality.Location = new Point(90, 57);
+            _cmbQuality.Size = new Size(160, 23);
+            _cmbQuality.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbQuality.BackColor = Color.White;
+            _cmbQuality.Items.AddRange(new object[]
+            {
+                "最好音质（自动）", "标准（≤128 kbps）", "省流量（≤64 kbps）"
+            });
+            _cmbQuality.SelectedIndex = 0;
+
+            Label l3 = MakeLabel("保存位置：", 262, 60);
+            _txtOut = new TextBox();
+            _txtOut.Location = new Point(336, 57);
+            _txtOut.Size = new Size(360, 23);
+            _txtOut.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _btnBrowse = MakeButton("浏览…", 708, 56, 96, 25, AnchorStyles.Top | AnchorStyles.Right);
+            _btnBrowse.Click += OnBrowse;
+
+            // 操作按钮统一靠右（贴合「确定 / 取消在右下」的习惯），进度条占据左侧剩余空间
+            _btnVideo = MakeButton("下载视频", 588, 89, 110, 28, AnchorStyles.Top | AnchorStyles.Right);
+            _btnVideo.Click += OnDownloadVideo;
+            // 进阶功能：默认藏起来，连按三次「↓」才显示（见 ProcessCmdKey）
+            _btnVideo.Visible = false;
+
+            _btnDownload = MakeButton("① 下载完整音频", 706, 89, 140, 28, AnchorStyles.Top | AnchorStyles.Right);
+            _btnDownload.Font = new Font(uiFont, FontStyle.Bold);
+            _btnDownload.Click += OnDownload;
+
+            _btnCancel = MakeButton("取消", 854, 89, 70, 28, AnchorStyles.Top | AnchorStyles.Right);
+            _btnCancel.Click += OnCancel;
+
+            _barDown = new FlatProgress();
+            _barDown.Location = new Point(90, 94);
+            _barDown.Size = new Size(250, 18);
+            _barDown.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            _lblDownStatus = new Label();
+            _lblDownStatus.Text = "";
+            _lblDownStatus.Location = new Point(348, 91);
+            _lblDownStatus.Size = new Size(230, 20);
+            _lblDownStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _lblDownStatus.Tag = "accent";
+            _lblDownStatus.ForeColor = Color.FromArgb(30, 90, 170);
+
+            g1.Controls.AddRange(new Control[] { l1, _txtUrl, _btnPaste, l2, _cmbQuality,
+                                                 l3, _txtOut, _btnBrowse, _btnVideo, _btnDownload, _btnCancel,
+                                                 _barDown, _lblDownStatus });
+
+            // ---------- 第 2 步 ----------
+            GroupBox g2 = MakeGroup("第 2 步 · 试听与选取片段（波形上拖动左右操作杆）", 12, 146, 936, 330);
+
+            _wave = new WaveformView();
+            _wave.Location = new Point(20, 24);
+            _wave.Size = new Size(896, 180);
+            _wave.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _wave.SelectionChanged += OnWaveSelection;
+            _wave.SeekRequested += OnWaveSeek;
+            _wave.ViewChanged += OnWaveViewChanged;
+
+            _btnPlay = MakeButton("▶ 播放", 20, 212, 92, 30, AnchorStyles.Top | AnchorStyles.Left);
+            _btnPlay.Click += OnPlayPause;
+            _btnStop = MakeButton("■ 停止", 118, 212, 82, 30, AnchorStyles.Top | AnchorStyles.Left);
+            _btnStop.Click += OnStop;
+            _btnAudition = MakeButton("试听选区", 206, 212, 104, 30, AnchorStyles.Top | AnchorStyles.Left);
+            _btnAudition.Click += OnAudition;
+
+            Button btnZoomOut = MakeButton("－ 缩小", 316, 212, 62, 30, AnchorStyles.Top | AnchorStyles.Left);
+            btnZoomOut.Click += OnZoomOut;
+            Button btnZoomIn = MakeButton("＋ 放大", 382, 212, 62, 30, AnchorStyles.Top | AnchorStyles.Left);
+            btnZoomIn.Click += OnZoomIn;
+            Button btnFitAll = MakeButton("全览", 448, 212, 62, 30, AnchorStyles.Top | AnchorStyles.Left);
+            btnFitAll.Click += OnFitAll;
+
+            _lblTime = new Label();
+            _lblTime.Text = "--:--.- / --:--.-";
+            _lblTime.Location = new Point(520, 218);
+            _lblTime.Size = new Size(130, 20);
+
+            _btnMarkStart = MakeButton("起点=播放头", 700, 212, 106, 30, AnchorStyles.Top | AnchorStyles.Right);
+            _btnMarkStart.Click += OnMarkStart;
+            _btnMarkEnd = MakeButton("终点=播放头", 812, 212, 106, 30, AnchorStyles.Top | AnchorStyles.Right);
+            _btnMarkEnd.Click += OnMarkEnd;
+
+            Label l4 = MakeLabel("起始", 20, 256);
+            l4.Size = new Size(38, 22);
+            _numStart = new NumericUpDown();
+            _numStart.Location = new Point(60, 252);
+            _numStart.Size = new Size(84, 23);
+            _numStart.DecimalPlaces = 1;
+            _numStart.Increment = 1;
+            _numStart.Maximum = 100000;
+            _numStart.BackColor = Color.White;
+            _numStart.ValueChanged += OnSelectionNumbers;
+
+            Label l5 = MakeLabel("秒", 148, 256);
+            l5.Size = new Size(22, 22);
+            Label l6 = MakeLabel("结束", 176, 256);
+            l6.Size = new Size(38, 22);
+            _numEnd = new NumericUpDown();
+            _numEnd.Location = new Point(216, 252);
+            _numEnd.Size = new Size(84, 23);
+            _numEnd.DecimalPlaces = 1;
+            _numEnd.Increment = 1;
+            _numEnd.Maximum = 100000;
+            _numEnd.BackColor = Color.White;
+            _numEnd.ValueChanged += OnSelectionNumbers;
+
+            Label l7 = MakeLabel("秒", 304, 256);
+            l7.Size = new Size(22, 22);
+
+            _lblSelLen = new Label();
+            _lblSelLen.Text = "选区时长：0.0 秒";
+            _lblSelLen.Location = new Point(340, 256);
+            _lblSelLen.Size = new Size(170, 22);
+            _lblSelLen.Tag = "accent";
+            _lblSelLen.ForeColor = Color.FromArgb(30, 90, 170);
+
+            _btnSelectAll = MakeButton("全选", 596, 250, 90, 30, AnchorStyles.Top | AnchorStyles.Right);
+            _btnSelectAll.Click += OnSelectAll;
+            Button btnFocus = MakeButton("聚焦选区", 694, 250, 100, 30, AnchorStyles.Top | AnchorStyles.Right);
+            btnFocus.Click += OnFitSelection;
+            Button btnZero = MakeButton("回到开头", 802, 250, 116, 30, AnchorStyles.Top | AnchorStyles.Right);
+            btnZero.Click += OnGoStart;
+
+            g2.Controls.AddRange(new Control[] { _wave, _btnPlay, _btnStop, _btnAudition, btnZoomOut, btnZoomIn,
+                                                 btnFitAll, _lblTime, _btnMarkStart, _btnMarkEnd,
+                                                 l4, _numStart, l5, l6, _numEnd, l7,
+                                                 _lblSelLen, _btnSelectAll, btnFocus, btnZero });
+
+            // ---------- 第 3 步 ----------
+            GroupBox g3 = MakeGroup("第 3 步 · 裁剪并保存选区", 12, 484, 936, 96);
+
+            Label l8 = MakeLabel("输出格式：", 16, 28);
+            _cmbFormat = new ComboBox();
+            _cmbFormat.Location = new Point(90, 25);
+            _cmbFormat.Size = new Size(180, 23);
+            _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbFormat.BackColor = Color.White;
+            _cmbFormat.Items.AddRange(new object[]
+            {
+                "mp3（通用 192 kbps）", "m4a（原始音质直通）", "wav（无损，体积大）"
+            });
+            _cmbFormat.SelectedIndex = 0;
+
+            Label l9 = MakeLabel("文件名：", 286, 28);
+            l9.Size = new Size(58, 22);
+            _txtName = new TextBox();
+            _txtName.Location = new Point(350, 25);
+            _txtName.Size = new Size(342, 23);
+            _txtName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _txtName.TextChanged += OnNameChanged;
+
+            _btnExport = MakeButton("③ 导出选区", 708, 24, 96, 28, AnchorStyles.Top | AnchorStyles.Right);
+            _btnExport.Font = new Font(uiFont, FontStyle.Bold);
+            _btnExport.Click += OnExport;
+
+            Button btnOpenDir = MakeButton("打开文件夹", 812, 24, 108, 28, AnchorStyles.Top | AnchorStyles.Right);
+            btnOpenDir.Click += OnOpenFolder;
+
+            _lblExportStatus = new Label();
+            _lblExportStatus.Text = "选区：0.0 ~ 0.0 秒";
+            _lblExportStatus.Location = new Point(16, 62);
+            _lblExportStatus.Size = new Size(896, 20);
+            _lblExportStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _lblExportStatus.Tag = "muted";
+            _lblExportStatus.ForeColor = Color.FromArgb(90, 90, 100);
+
+            g3.Controls.AddRange(new Control[] { l8, _cmbFormat, l9, _txtName, _btnExport, btnOpenDir, _lblExportStatus });
+
+            // ---------- 日志 ----------
+            _txtLog = new TextBox();
+            _txtLog.Location = new Point(12, 588);
+            _txtLog.Size = new Size(936, 80);
+            _txtLog.Multiline = true;
+            _txtLog.ReadOnly = true;
+            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.WordWrap = false;
+            _txtLog.BackColor = Color.White;
+            _txtLog.Tag = "log";
+            _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+
+            Controls.AddRange(new Control[] { g1, g2, g3, _txtLog });
+            ResumeLayout(false);
+            PerformLayout();
+        }
+
+        private static GroupBox MakeGroup(string text, int x, int y, int w, int h)
+        {
+            GroupBox g = new GroupBox();
+            g.Text = text;
+            g.Location = new Point(x, y);
+            g.Size = new Size(w, h);
+            g.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            return g;
+        }
+
+        private static Label MakeLabel(string text, int x, int y)
+        {
+            Label l = new Label();
+            l.Text = text;
+            l.Location = new Point(x, y);
+            l.Size = new Size(74, 22);
+            l.TextAlign = ContentAlignment.MiddleLeft;
+            return l;
+        }
+
+        private static Button MakeButton(string text, int x, int y, int w, int h, AnchorStyles anchor)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Location = new Point(x, y);
+            b.Size = new Size(w, h);
+            b.Anchor = anchor;
+            b.FlatStyle = FlatStyle.System;
+            return b;
+        }
+
+        // ---------------- 组件准备 ----------------
+        private void PrepareTools()
+        {
+            try
+            {
+                Tools.Ensure();
+                _toolsReady = true;
+                Post(delegate
+                {
+                    _lblDownStatus.Text = "组件就绪";
+                    AppendLog("内置组件已就绪：" + Tools.Dir);
+                    UpdateUiState();
+                });
+            }
+            catch (Exception ex)
+            {
+                Post(delegate
+                {
+                    _lblDownStatus.Text = "组件准备失败";
+                    AppendLog("组件准备失败：" + ex.Message);
+                    if (!Silent)
+                    {
+                        MessageBox.Show(this, "内置组件解压失败：\n" + ex.Message, "错误",
+                                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                });
+            }
+        }
+
+        private string WorkDir
+        {
+            get
+            {
+                if (_workDir == null)
+                {
+                    _workDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "MediaAudioExtractor", "work");
+                }
+                return _workDir;
+            }
+        }
+
+        // ---------------- 其它界面事件 ----------------
+        private void OnPaste(object sender, EventArgs e)
+        {
+            try
+            {
+                // 资源管理器「复制」文件 → 剪贴板里是文件列表，取第一个
+                if (Clipboard.ContainsFileDropList())
+                {
+                    System.Collections.Specialized.StringCollection files = Clipboard.GetFileDropList();
+                    if (files != null && files.Count > 0)
+                    {
+                        _txtUrl.Text = files[0];
+                        return;
+                    }
+                }
+                if (Clipboard.ContainsText())
+                {
+                    string t = Clipboard.GetText();
+                    Match m = Regex.Match(t, @"https?://[^\s]+");
+                    // 没有链接就按本地路径处理（「复制为路径」会带引号，交给 ResolveLocalFile 去引号）
+                    _txtUrl.Text = m.Success ? m.Value : t.Trim().Trim('"').Trim();
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private void OnBrowse(object sender, EventArgs e)
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = "请选择保存位置";
+                d.ShowNewFolderButton = true;
+                if (Directory.Exists(_txtOut.Text)) { d.SelectedPath = _txtOut.Text; }
+                if (d.ShowDialog(this) == DialogResult.OK) { _txtOut.Text = d.SelectedPath; }
+            }
+        }
+
+        private void OnOpenFolder(object sender, EventArgs e)
+        {
+            string path = _lastFile;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                path = _txtOut.Text;
+                if (!Directory.Exists(path)) { return; }
+                Process.Start("explorer.exe", "\"" + path + "\"");
+                return;
+            }
+            Process.Start("explorer.exe", "/select,\"" + path + "\"");
+        }
+
+        private void OnCancel(object sender, EventArgs e)
+        {
+            _cancel = true;
+            _lblDownStatus.Text = "正在取消 …";
+            Extractor ex = _cancelEngine;
+            if (ex != null) { ex.Cancel(); }
+        }
+
+        /// <summary>当前输入是否为本地文件。</summary>
+        private bool InputIsLocal()
+        {
+            return SourceInput.ResolveLocalFile(_txtUrl.Text) != null;
+        }
+
+        /// <summary>
+        /// 输入是本地文件时：按钮改为「载入本地文件」，并停用「音质」（对本地文件无意义）。
+        /// </summary>
+        private void UpdateSourceMode()
+        {
+            bool local = InputIsLocal();
+            string want = local ? "① 载入本地文件" : "① 下载完整音频";
+            if (_btnDownload.Text != want) { _btnDownload.Text = want; }
+            if (!_busy) { _cmbQuality.Enabled = !local; }
+        }
+
+        private void UpdateUiState()
+        {
+            bool has = _session != null && _wave.HasAudio;
+            bool idle = !_busy;
+            bool tools = _toolsReady;
+            bool play = has && _playerReady;
+            bool local = InputIsLocal();
+
+            _txtUrl.Enabled = idle;
+            _txtOut.Enabled = idle;
+            _btnPaste.Enabled = idle;
+            _btnBrowse.Enabled = idle;
+            _cmbQuality.Enabled = idle && !local;
+            _btnDownload.Enabled = idle && tools;
+            _btnVideo.Enabled = idle && tools && !local;
+            _btnCancel.Enabled = !idle;
+
+            _wave.Enabled = has;
+            _btnPlay.Enabled = play && idle;
+            _btnStop.Enabled = play;
+            _btnAudition.Enabled = play && idle;
+            _btnMarkStart.Enabled = has && idle;
+            _btnMarkEnd.Enabled = has && idle;
+            _btnSelectAll.Enabled = has && idle;
+            _numStart.Enabled = has && idle;
+            _numEnd.Enabled = has && idle;
+
+            _cmbFormat.Enabled = has && idle;
+            _txtName.Enabled = has && idle;
+            _btnExport.Enabled = has && idle;
+        }
+
+        private volatile bool _toolsReady;
+        private bool _playerReady;
+
+        private void SetProgress(FlatProgress bar, int pct)
+        {
+            if (pct < 0)
+            {
+                bar.Marquee = true;
+                return;
+            }
+            bar.Marquee = false;
+            bar.Value = pct;
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _busy = busy;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_busy && !Silent)
+            {
+                DialogResult r = MessageBox.Show(this, "任务正在进行，确定要取消并退出吗？",
+                                                 "确认退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes) { e.Cancel = true; return; }
+                _cancel = true;
+                Extractor ex = _cancelEngine;
+                if (ex != null) { ex.Cancel(); }
+            }
+            _ticker.Stop();
+            try { _player.Close(); } catch (Exception) { }
+            base.OnFormClosing(e);
+        }
+
+        // ---------------- 隐藏功能：连按三次「↓」显示「下载视频」按钮 ----------------
+        private int _downStreak;
+
+        // 用 ProcessCmdKey 而不是 KeyDown：焦点多半在网址输入框里，方向键会被输入框吃掉。
+        // 这里只记账、不吞键（一律交回 base），所以输入框里的光标移动不受影响。
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Down)
+            {
+                _downStreak++;
+                if (_downStreak >= 3 && !_btnVideo.Visible)
+                {
+                    _btnVideo.Visible = true;
+                    AppendLog("已显示「下载视频」按钮（直接下载完整视频，不生成波形）。");
+                }
+            }
+            else
+            {
+                _downStreak = 0;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // ---------------- 主题（跟随系统浅色 / 深色） ----------------
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        private Theme _theme;
+
+        internal void ApplyTheme(Theme t)
+        {
+            _theme = t;
+            t.Apply(this);
+            ApplyTitleBarTheme();
+            Invalidate(true);
+        }
+
+        private void ApplyTitleBarTheme()
+        {
+            if (!IsHandleCreated) { return; }
+            try
+            {
+                int v = (_theme != null && _theme.Dark) ? 1 : 0;
+                if (DwmSetWindowAttribute(Handle, 20, ref v, 4) != 0)
+                {
+                    DwmSetWindowAttribute(Handle, 19, ref v, 4);   // Win10 1809
+                }
+            }
+            catch (Exception) { }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyTitleBarTheme();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x001A)      // WM_SETTINGCHANGE：系统主题变化
+            {
+                string k = null;
+                try { k = Marshal.PtrToStringUni(m.LParam); }
+                catch (Exception) { }
+                if (string.IsNullOrEmpty(k) || k == "ImmersiveColorSet" || k == "WindowMetrics")
+                {
+                    Theme t = Theme.Current();
+                    if (_theme == null || t.Dark != _theme.Dark) { ApplyTheme(t); }
+                }
+            }
+        }
+
+        // ---------------- 日志与线程调度 ----------------
+        private void Post(Action a)
+        {
+            if (IsDisposed) { return; }
+            try { BeginInvoke(a); }
+            catch (InvalidOperationException) { try { a(); } catch (Exception) { } }
+        }
+
+        private void LogLine(string s) { Post(delegate { AppendLog(s); }); }
+
+        private void AppendLog(string s)
+        {
+            if (_txtLog.IsDisposed) { return; }
+            _txtLog.AppendText(s + "\r\n");
+            string[] lines = _txtLog.Lines;
+            if (lines.Length > 400)
+            {
+                string[] keep = new string[200];
+                Array.Copy(lines, lines.Length - 200, keep, 0, 200);
+                _txtLog.Lines = keep;
+            }
+            _txtLog.SelectionStart = _txtLog.TextLength;
+            _txtLog.ScrollToCaret();
+        }
+
+        // ---------------- 自检接口（--dumpui / --uiauto 使用） ----------------
+        internal bool Silent;
+        internal bool ProbeBusy { get { return _busy; } }
+        internal string ProbeLog { get { return _txtLog.Text; } }
+        internal string ProbeDownStatus { get { return _lblDownStatus.Text; } }
+        internal string ProbeExportStatus { get { return _lblExportStatus.Text; } }
+        internal string ProbeOutFile { get { return _lastFile; } }
+        internal double ProbeDuration { get { return _session == null ? 0 : _session.Duration; } }
+        internal float[] ProbePeaks { get { return _wave.Peaks; } }
+        internal double ProbeSelStart { get { return _wave.SelStart; } }
+        internal double ProbeSelEnd { get { return _wave.SelEnd; } }
+        internal double ProbePosition { get { return _wave.Position; } }
+        internal Button ProbeDownloadButton { get { return _btnDownload; } }
+        internal Button ProbeVideoButton { get { return _btnVideo; } }
+        internal Button ProbeExportButton { get { return _btnExport; } }
+        internal Button ProbePlayButton { get { return _btnPlay; } }
+        internal Button ProbeAuditionButton { get { return _btnAudition; } }
+        internal NumericUpDown ProbeStartNum { get { return _numStart; } }
+        internal NumericUpDown ProbeEndNum { get { return _numEnd; } }
+        internal string ProbePlayerError { get { return _playerError; } }
+        internal string ProbeWavPath { get { return _session == null ? null : _session.PreviewWav; } }
+        internal double ProbeViewStart { get { return _wave.ViewStart; } }
+        internal double ProbeViewEnd { get { return _wave.ViewEnd; } }
+        internal double ProbePeakStart { get { return _wave.PeakStart; } }
+        internal double ProbePeakEnd { get { return _wave.PeakEnd; } }
+
+        internal void ProbeZoom(double factor, double center) { _wave.ZoomAt(factor, center); }
+        internal void ProbeFitSelection() { _wave.FitSelection(); }
+        internal void ProbeFitAll() { _wave.FitAll(); }
+
+        internal int ProbePeakReloadCount { get { return _peakReloadCount; } }
+        internal void ProbeResetPeakReloadCount() { _peakReloadCount = 0; }
+        // 尚未开始载入时（Peaks 为空）返回 -1，避免把字段默认值误当成真实进度
+        internal double ProbeDecodedFraction { get { return _wave.Peaks == null ? -1 : _wave.DecodedFraction; } }
+
+        /// <summary>自检用：来回平移视图，模拟右键拖动的热路径。</summary>
+        internal void ProbePan(int steps, double dt)
+        {
+            for (int i = 0; i < steps; i++)
+            {
+                _wave.SimulatePanStep((i % 2 == 0) ? dt : -dt);
+            }
+        }
+
+        private string _playerError;
+
+        internal void ProbeFill(string url, string outDir, int qualityIndex)
+        {
+            if (!string.IsNullOrEmpty(url)) { _txtUrl.Text = url; }
+            if (!string.IsNullOrEmpty(outDir)) { _txtOut.Text = outDir; }
+            if (qualityIndex >= 0 && qualityIndex < _cmbQuality.Items.Count)
+            {
+                _cmbQuality.SelectedIndex = qualityIndex;
+            }
+        }
+
+        internal void ProbeSetSelection(double a, double b)
+        {
+            _wave.SelStart = a;
+            _wave.SelEnd = b;
+            _wave.Invalidate();
+            OnWaveSelection(null, EventArgs.Empty);
+        }
+    }
+}

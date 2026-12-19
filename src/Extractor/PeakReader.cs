@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace MediaAudioExtractor
+{
+    internal static class PeakReader
+    {
+        public static float[] ReadPeaksFromWav(string path, int buckets, out double seconds)
+        {
+            return ReadPeaksRange(path, 0, -1, buckets, out seconds);
+        }
+
+        private static bool OpenWav(string path, out FileStream fs, out int rate, out int channels,
+                                    out long totalSamples, out long dataOffset)
+        {
+            fs = null; rate = 44100; channels = 1; totalSamples = 0; dataOffset = -1;
+            try
+            {
+                fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+                BinaryReader br = new BinaryReader(fs);
+                if (new string(br.ReadChars(4)) != "RIFF") { return false; }
+                br.ReadUInt32();
+                if (new string(br.ReadChars(4)) != "WAVE") { return false; }
+                int bits = 16;
+                long dataLen = 0;
+                while (fs.Position + 8 <= fs.Length)
+                {
+                    string id = new string(br.ReadChars(4));
+                    uint size = br.ReadUInt32();
+                    if (id == "fmt ")
+                    {
+                        int af = br.ReadUInt16();
+                        channels = br.ReadUInt16();
+                        rate = br.ReadInt32();
+                        br.ReadInt32();
+                        br.ReadUInt16();
+                        bits = br.ReadUInt16();
+                        long skip = (long)size - 16;
+                        if (skip > 0) { fs.Seek(skip, SeekOrigin.Current); }
+                        if (af != 1 || bits != 16) { return false; }
+                    }
+                    else if (id == "data")
+                    {
+                        dataOffset = fs.Position;
+                        dataLen = size;
+                        break;
+                    }
+                    else
+                    {
+                        fs.Seek((long)size + (size % 2), SeekOrigin.Current);
+                    }
+                }
+                if (dataOffset < 0 || dataLen <= 0) { return false; }
+                totalSamples = dataLen / (2L * channels);
+                return true;
+            }
+            catch (Exception)
+            {
+                if (fs != null) { try { fs.Dispose(); } catch (Exception) { } fs = null; }
+                return false;
+            }
+        }
+
+        /// <summary>读取 [t0,t1] 区间的波形包络（t1&lt;=0 表示到结尾）。</summary>
+        public static float[] ReadPeaksRange(string path, double t0, double t1, int buckets,
+                                             out double totalSeconds)
+        {
+            totalSeconds = 0;
+            if (buckets < 16) { buckets = 16; }
+            float[] peaks = new float[buckets];
+            FileStream fs = null;
+            int rate, channels;
+            long totalSamples, dataOffset;
+            if (!OpenWav(path, out fs, out rate, out channels, out totalSamples, out dataOffset))
+            {
+                if (fs != null) { try { fs.Dispose(); } catch (Exception) { } }
+                return peaks;
+            }
+            try
+            {
+                totalSeconds = totalSamples / (double)rate;
+                if (t0 < 0) { t0 = 0; }
+                if (t1 <= 0 || t1 > totalSeconds) { t1 = totalSeconds; }
+                long s0 = (long)(t0 * rate);
+                long s1 = (long)(t1 * rate);
+                if (s0 < 0) { s0 = 0; }
+                if (s1 > totalSamples) { s1 = totalSamples; }
+                long count = s1 - s0;
+                if (count <= 0) { return peaks; }
+
+                fs.Seek(dataOffset + s0 * 2L * channels, SeekOrigin.Begin);
+                int bufBytes = 1 << 16;
+                byte[] buf = new byte[bufBytes];
+                long done = 0;
+                float max = 0f;
+                while (done < count)
+                {
+                    long leftSamples = count - done;
+                    int want = (int)Math.Min(bufBytes, leftSamples * 2L * channels);
+                    want -= want % (2 * channels);
+                    if (want <= 0) { break; }
+                    int got = fs.Read(buf, 0, want);
+                    if (got <= 0) { break; }
+                    int frames = got / (2 * channels);
+                    for (int i = 0; i < frames; i++)
+                    {
+                        int a = 0;
+                        for (int c = 0; c < channels; c++)
+                        {
+                            int o = (i * channels + c) * 2;
+                            short v = (short)(buf[o] | (buf[o + 1] << 8));
+                            int av = v < 0 ? -v : v;
+                            if (av > a) { a = av; }
+                        }
+                        int b = (int)(((done + i) * (long)buckets) / count);
+                        if (b >= buckets) { b = buckets - 1; }
+                        if (a > peaks[b]) { peaks[b] = a; }
+                        if (a > max) { max = a; }
+                    }
+                    done += frames;
+                }
+                if (max > 0)
+                {
+                    for (int i = 0; i < buckets; i++) { peaks[i] = peaks[i] / max; }
+                }
+            }
+            catch (Exception) { }
+            finally
+            {
+                try { fs.Dispose(); } catch (Exception) { }
+            }
+            return peaks;
+        }
+    }
+}

@@ -1,0 +1,37 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace MediaAudioExtractor
+{
+    // ------------------------------------------------------------------
+    //  播放器统一接口：MCI（WAV）与 WPF MediaPlayer（m4a / mp3 等）都实现它
+    // ------------------------------------------------------------------
+    internal interface IAudioPlayer
+    {
+        bool IsOpen { get; }
+        bool IsPlaying { get; }
+        double LengthMs { get; }
+        double PositionMs { get; }
+        /// <summary>最近一次播放失败的原因（无错误时为空串）。</summary>
+        string LastError { get; }
+        string Open(string path);
+        void PlayFrom(double ms);
+        void PlayRange(double fromMs, double toMs);
+        void Pause();
+        void Stop();
+        void Seek(double ms);
+        void Close();
+    }
+}

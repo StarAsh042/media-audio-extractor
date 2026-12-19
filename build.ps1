@@ -8,14 +8,16 @@
 # name and can be renamed afterwards (e.g. to a Chinese display name).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$src  = Join-Path $root 'src\MediaAudioExtractor.cs'
+$srcDir = Join-Path $root 'src'
+$srcs = @(Get-ChildItem -Path $srcDir -Recurse -Filter '*.cs' | Sort-Object FullName | ForEach-Object { $_.FullName })
 $asm  = Join-Path $root 'assets\app.manifest'
 $ico  = Join-Path $root 'assets\icon.ico'
 $yt   = Join-Path $root 'tools\yt-dlp.exe'
 $ff   = Join-Path $root 'tools\ffmpeg.exe'
 $out  = Join-Path $root 'dist\MediaAudioExtractor.exe'
 
-foreach ($f in @($src, $asm, $ico)) {
+if ($srcs.Count -eq 0) { throw "no .cs source files under: $srcDir" }
+foreach ($f in @($asm, $ico)) {
     if (-not (Test-Path $f)) { throw "missing file: $f" }
 }
 
@@ -45,9 +47,8 @@ $cscArgs = @(
     '/reference:System.dll',
     '/reference:System.Drawing.dll',
     '/reference:System.Windows.Forms.dll',
-    "/out:$out",
-    $src
-)
+    "/out:$out"
+) + $srcs
 
 Write-Host 'Compiling (embedding ~84 MB ffmpeg, this takes a few seconds)...' -ForegroundColor Cyan
 $sw = [Diagnostics.Stopwatch]::StartNew()
