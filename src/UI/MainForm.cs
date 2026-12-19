@@ -70,6 +70,12 @@ namespace MediaAudioExtractor
         private KxButton _btnOpenDir;
         private KxKnob _knobScrub;
         private KxKnob _knobMonitor;
+        private KxKnob _knobTrim;
+        private KxButton _btnWinMin;
+        private KxButton _btnWinMax;
+        private KxButton _btnWinClose;
+        private bool _muted;
+        private readonly ToolTip _tips = new ToolTip();
         private VuMeter _vuL;
         private VuMeter _vuR;
         private KxLamp _lampPhones;
@@ -552,7 +558,28 @@ namespace MediaAudioExtractor
         {
             base.OnHandleCreated(e);
             ApplyTitleBarTheme();
+            // Win11：圆角（无边框窗体也能有圆角与阴影）；旧系统调用失败可忽略
+            try
+            {
+                int pref = 2;   // DWMWCP_ROUND
+                DwmSetWindowAttribute(Handle, 33, ref pref, 4);
+            }
+            catch (Exception) { }
             FlushPostQueue();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                // 无标题栏但保留系统缩放/贴边/阴影能力
+                cp.Style |= 0x00040000;    // WS_THICKFRAME
+                cp.Style |= 0x00010000;    // WS_MAXIMIZEBOX
+                cp.Style |= 0x00020000;    // WS_MINIMIZEBOX
+                cp.ClassStyle |= 0x00020000;  // CS_DROPSHADOW
+                return cp;
+            }
         }
 
         private void FlushPostQueue()

@@ -35,6 +35,8 @@ namespace MediaAudioExtractor
         void Resume();
         void Stop();
         void Seek(double ms);
+        /// <summary>试听音量 0..1（1 = 满音量）。</summary>
+        void SetVolume(double volume);
         void Close();
     }
 }

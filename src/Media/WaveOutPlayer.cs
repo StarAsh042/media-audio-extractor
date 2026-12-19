@@ -83,6 +83,7 @@ namespace MediaAudioExtractor
         [DllImport("winmm.dll")] private static extern int waveOutPause(IntPtr hwo);
         [DllImport("winmm.dll")] private static extern int waveOutRestart(IntPtr hwo);
         [DllImport("winmm.dll")] private static extern int waveOutGetPosition(IntPtr hwo, ref MMTIME t, int size);
+        [DllImport("winmm.dll")] private static extern int waveOutSetVolume(IntPtr hwo, uint volume);
 
         private string _path;
         private double _lengthMs;
@@ -273,6 +274,18 @@ namespace MediaAudioExtractor
             _path = null;
             _lengthMs = 0;
             _startMs = 0;
+        }
+
+        /// <summary>音量 0..1：左右声道打包为 0xFFFF 量程。</summary>
+        public void SetVolume(double volume)
+        {
+            if (_hwo == IntPtr.Zero) { return; }
+            double v = volume;
+            if (double.IsNaN(v) || double.IsInfinity(v)) { v = 1; }
+            if (v < 0) { v = 0; }
+            if (v > 1) { v = 1; }
+            uint ch = (uint)Math.Round(v * 0xFFFF);
+            try { waveOutSetVolume(_hwo, (ch << 16) | ch); } catch (Exception) { }
         }
 
         public void Dispose() { Close(); }

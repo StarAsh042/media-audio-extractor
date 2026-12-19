@@ -30,14 +30,14 @@ namespace MediaAudioExtractor
             if (wav)
             {
                 string e = _mci.Open(path);
-                if (e == null) { _active = _mci; return null; }
+                if (e == null) { _active = _mci; ApplyVolume(); return null; }
             }
             string err = _wave.Open(path, durationHint);
-            if (err == null) { _active = _wave; return null; }
+            if (err == null) { _active = _wave; ApplyVolume(); return null; }
             if (!wav)
             {
                 string e2 = _mci.Open(path);
-                if (e2 == null) { _active = _mci; return null; }
+                if (e2 == null) { _active = _mci; ApplyVolume(); return null; }
             }
             return err;
         }
@@ -48,6 +48,26 @@ namespace MediaAudioExtractor
         public void Resume() { if (_active != null) { _active.Resume(); } }
         public void Stop() { if (_active != null) { _active.Stop(); } }
         public void Seek(double ms) { if (_active != null) { _active.Seek(ms); } }
+
+        private double _volume = 1.0;
+
+        /// <summary>当前试听音量 0..1；未打开播放器时记住，打开后自动应用。</summary>
+        public double Volume { get { return _volume; } }
+
+        public void SetVolume(double volume)
+        {
+            double v = volume;
+            if (double.IsNaN(v) || double.IsInfinity(v)) { v = 1; }
+            if (v < 0) { v = 0; }
+            if (v > 1) { v = 1; }
+            _volume = v;
+            if (_active != null) { _active.SetVolume(v); }
+        }
+
+        private void ApplyVolume()
+        {
+            if (_active != null) { _active.SetVolume(_volume); }
+        }
 
         public void Close()
         {

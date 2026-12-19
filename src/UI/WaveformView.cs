@@ -428,11 +428,58 @@ namespace MediaAudioExtractor
             if (h != null) { h(this, EventArgs.Empty); }
         }
 
+        private Bitmap _paper;
+        private Size _paperSize;
+
+        /// <summary>走纸底色（渐变 + 纤维颗粒 + 边缘老化），按尺寸缓存，避免每帧重画。</summary>
+        private Bitmap PaperBitmap()
+        {
+            Rectangle rc = ClientRectangle;
+            if (_paper != null && _paperSize == rc.Size) { return _paper; }
+            if (_paper != null) { _paper.Dispose(); }
+            int w = Math.Max(1, rc.Width), h = Math.Max(1, rc.Height);
+            _paper = new Bitmap(w, h);
+            using (Graphics g = Graphics.FromImage(_paper))
+            {
+                using (LinearGradientBrush lb = new LinearGradientBrush(
+                           new Rectangle(0, 0, w, h),
+                           Color.FromArgb(223, 214, 179), Color.FromArgb(201, 191, 155), 90f))
+                {
+                    g.FillRectangle(lb, new Rectangle(0, 0, w, h));
+                }
+                Random rnd = new Random(4711);
+                int dots = Math.Max(40, w * h / 900);
+                for (int i = 0; i < dots; i++)
+                {
+                    int x = rnd.Next(w), y = rnd.Next(h);
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(rnd.Next(6, 16), 120, 104, 68)))
+                    {
+                        g.FillRectangle(sb, x, y, rnd.Next(1, 3), 1);
+                    }
+                }
+                int band = Math.Max(2, h / 7);
+                using (LinearGradientBrush edge = new LinearGradientBrush(
+                           new Rectangle(0, h - band, w, band),
+                           Color.FromArgb(0, 120, 100, 60), Color.FromArgb(46, 120, 100, 60), 90f))
+                {
+                    g.FillRectangle(edge, 0, h - band, w, band);
+                }
+            }
+            _paperSize = rc.Size;
+            return _paper;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _paper != null) { _paper.Dispose(); _paper = null; }
+            base.Dispose(disposing);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             Rectangle rc = ClientRectangle;
-            using (SolidBrush bg = new SolidBrush(BackColor)) { g.FillRectangle(bg, rc); }
+            g.DrawImageUnscaled(PaperBitmap(), 0, 0);
 
             int plotTop = 18;
             int plotBottom = rc.Height - RulerH - 4;

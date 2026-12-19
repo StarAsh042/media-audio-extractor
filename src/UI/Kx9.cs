@@ -43,16 +43,69 @@ namespace MediaAudioExtractor
         // ---- 字体（进程内共享，不释放） ----
         private static Font _ui9, _ui9b, _ui8, _stencil8, _stencil9, _stencil11, _mono11, _mono12, _mono14, _mono20;
 
+        private static bool FamilyExists(string name)
+        {
+            using (InstalledFontCollection col = new InstalledFontCollection())
+            {
+                FontFamily[] fams = col.Families;
+                for (int i = 0; i < fams.Length; i++)
+                {
+                    if (string.Equals(fams[i].Name, name, StringComparison.OrdinalIgnoreCase)) { return true; }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>优先使用军用窄体钢印字体，缺失时退回 Consolas。</summary>
+        private static Font StencilFont(float size, FontStyle style)
+        {
+            string[] prefer = { "Bahnschrift SemiCondensed", "Bahnschrift", "Consolas" };
+            for (int i = 0; i < prefer.Length; i++)
+            {
+                if (FamilyExists(prefer[i]))
+                {
+                    try { return new Font(prefer[i], size, style); }
+                    catch (Exception) { }
+                }
+            }
+            return new Font("Microsoft Sans Serif", size, style);
+        }
+
         public static Font Ui9 { get { if (_ui9 == null) { _ui9 = new Font("Microsoft YaHei UI", 9F); } return _ui9; } }
         public static Font Ui9Bold { get { if (_ui9b == null) { _ui9b = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold); } return _ui9b; } }
         public static Font Ui8 { get { if (_ui8 == null) { _ui8 = new Font("Microsoft YaHei UI", 8F); } return _ui8; } }
-        public static Font Stencil8 { get { if (_stencil8 == null) { _stencil8 = new Font("Consolas", 8F, FontStyle.Bold); } return _stencil8; } }
-        public static Font Stencil9 { get { if (_stencil9 == null) { _stencil9 = new Font("Consolas", 9F, FontStyle.Bold); } return _stencil9; } }
-        public static Font Stencil11 { get { if (_stencil11 == null) { _stencil11 = new Font("Consolas", 11F, FontStyle.Bold); } return _stencil11; } }
+        public static Font Stencil8 { get { if (_stencil8 == null) { _stencil8 = StencilFont(8F, FontStyle.Bold); } return _stencil8; } }
+        public static Font Stencil9 { get { if (_stencil9 == null) { _stencil9 = StencilFont(9F, FontStyle.Bold); } return _stencil9; } }
+        public static Font Stencil11 { get { if (_stencil11 == null) { _stencil11 = StencilFont(11F, FontStyle.Bold); } return _stencil11; } }
         public static Font Mono11 { get { if (_mono11 == null) { _mono11 = new Font("Consolas", 11F, FontStyle.Bold); } return _mono11; } }
         public static Font Mono12 { get { if (_mono12 == null) { _mono12 = new Font("Consolas", 12F, FontStyle.Bold); } return _mono12; } }
         public static Font Mono14 { get { if (_mono14 == null) { _mono14 = new Font("Consolas", 14F, FontStyle.Bold); } return _mono14; } }
         public static Font Mono20 { get { if (_mono20 == null) { _mono20 = new Font("Consolas", 20F, FontStyle.Bold); } return _mono20; } }
+
+        /// <summary>带字距的钢印文字（军用设备标签的排印风格）。</summary>
+        public static void Tracked(Graphics g, string text, Font font, Color color, Point origin, int tracking)
+        {
+            float x = origin.X;
+            for (int i = 0; i < text.Length; i++)
+            {
+                string ch = text.Substring(i, 1);
+                if (ch == " ") { x += g.MeasureString(" ", font).Width * 0.6f + tracking; continue; }
+                TextRenderer.DrawText(g, ch, font, new Point((int)Math.Round(x), origin.Y), color,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                x += TextRenderer.MeasureText(g, ch, font, Size.Empty, TextFormatFlags.NoPadding).Width + tracking;
+            }
+        }
+
+        public static Size TrackedSize(Graphics g, string text, Font font, int tracking)
+        {
+            int w = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                w += TextRenderer.MeasureText(g, text.Substring(i, 1), font, Size.Empty,
+                    TextFormatFlags.NoPadding).Width + tracking;
+            }
+            return new Size(Math.Max(0, w - tracking), font.Height);
+        }
 
         public static GraphicsPath Round(Rectangle r, int radius)
         {
@@ -76,6 +129,25 @@ namespace MediaAudioExtractor
         public static void DrawRound(Graphics g, Rectangle r, int radius, Pen pen)
         {
             using (GraphicsPath p = Round(r, radius)) { g.DrawPath(pen, p); }
+        }
+
+        /// <summary>金属螺丝（机壳四角与面板共用）。</summary>
+        public static void Screw(Graphics g, Point p, int size)
+        {
+            Rectangle r = new Rectangle(p.X - size / 2, p.Y - size / 2, size, size);
+            using (LinearGradientBrush b = new LinearGradientBrush(r,
+                       Color.FromArgb(190, 190, 176), Color.FromArgb(92, 92, 80), 45f))
+            {
+                g.FillEllipse(b, r);
+            }
+            using (Pen slot = new Pen(Color.FromArgb(58, 58, 48)))
+            {
+                g.DrawLine(slot, p.X - size / 3, p.Y, p.X + size / 3, p.Y);
+            }
+            using (Pen rim = new Pen(Color.FromArgb(70, 30, 30, 24)))
+            {
+                g.DrawEllipse(rim, r);
+            }
         }
 
         /// <summary>在矩形内画居中的无前缀文字。</summary>
@@ -207,14 +279,13 @@ namespace MediaAudioExtractor
         {
             if (Title.Length > 0)
             {
-                TextRenderer.DrawText(e.Graphics, Title, Kx9.Stencil9, new Point(13, 5), Kx9.Stencil,
-                    TextFormatFlags.NoPrefix);
+                Kx9.Tracked(e.Graphics, Title, Kx9.Stencil9, Kx9.Stencil, new Point(13, 5), 1);
             }
             if (RightNote.Length > 0)
             {
-                Size sz = TextRenderer.MeasureText(e.Graphics, RightNote, Kx9.Stencil8);
-                TextRenderer.DrawText(e.Graphics, RightNote, Kx9.Stencil8,
-                    new Point(Width - sz.Width - 12, 6), Kx9.Stencil, TextFormatFlags.NoPrefix);
+                Size sz = Kx9.TrackedSize(e.Graphics, RightNote, Kx9.Stencil8, 1);
+                Kx9.Tracked(e.Graphics, RightNote, Kx9.Stencil8, Kx9.Stencil,
+                    new Point(Width - sz.Width - 12, 6), 1);
             }
             base.OnPaint(e);
         }
@@ -404,8 +475,10 @@ namespace MediaAudioExtractor
                 g.DrawLine(hl, face.X + 2, face.Y + 1, face.Right - 3, face.Y + 1);
             }
 
-            // 文本（按下时整体下移 1px）
+            // 文本（刻字：先画深色阴影，再画正文；按下时整体下移 1px）
             Rectangle tr = new Rectangle(face.X + 2, face.Y + press, face.Width - 4, face.Height);
+            Kx9.CenterText(g, Text, Font, Color.FromArgb(110, 0, 0, 0),
+                new Rectangle(tr.X + 1, tr.Y + 1, tr.Width, tr.Height));
             Kx9.CenterText(g, Text, Font, text, tr);
 
             if (Focused)
@@ -865,6 +938,44 @@ namespace MediaAudioExtractor
             TextRenderer.DrawText(g, Text, Font, tr,
                 Enabled ? Kx9.PanelText : Color.FromArgb(130, 126, 100),
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  无边框窗体根面板：标题区可拖动、边缘可缩放（子控件处理自己的区域）
+    // ------------------------------------------------------------------
+    internal sealed class KxRoot : Panel
+    {
+        public int CaptionHeight = 56;
+        public int ResizeEdge = 6;
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x0084)   // WM_NCHITTEST
+            {
+                int lp = m.LParam.ToInt32();
+                Point p = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                m.Result = (IntPtr)HitTest(p);
+            }
+        }
+
+        private int HitTest(Point p)
+        {
+            bool left = p.X < ResizeEdge;
+            bool right = p.X >= ClientSize.Width - ResizeEdge;
+            bool top = p.Y < ResizeEdge;
+            bool bottom = p.Y >= ClientSize.Height - ResizeEdge;
+            if (top && left) { return 13; }      // HTTOPLEFT
+            if (top && right) { return 14; }     // HTTOPRIGHT
+            if (bottom && left) { return 16; }   // HTBOTTOMLEFT
+            if (bottom && right) { return 17; }  // HTBOTTOMRIGHT
+            if (left) { return 10; }             // HTLEFT
+            if (right) { return 11; }            // HTRIGHT
+            if (top) { return 12; }              // HTTOP
+            if (bottom) { return 15; }           // HTBOTTOM
+            if (p.Y >= 0 && p.Y < CaptionHeight) { return 2; }  // HTCAPTION
+            return 1;                           // HTCLIENT
         }
     }
 

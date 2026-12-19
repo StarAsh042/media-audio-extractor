@@ -215,6 +215,19 @@ namespace MediaAudioExtractor
             _pendingSeekMs = -1;
         }
 
+        /// <summary>音量 0..1；MCI 的 setaudio volume 取值 0..1000。</summary>
+        public void SetVolume(double volume)
+        {
+            if (!_open) { return; }
+            double v = volume;
+            if (double.IsNaN(v) || double.IsInfinity(v)) { v = 1; }
+            if (v < 0) { v = 0; }
+            if (v > 1) { v = 1; }
+            string ret;
+            Raw("setaudio " + Alias + " volume to " +
+                ((int)Math.Round(v * 1000)).ToString(CultureInfo.InvariantCulture), out ret);
+        }
+
         public void Dispose() { Close(); }
     }
 }

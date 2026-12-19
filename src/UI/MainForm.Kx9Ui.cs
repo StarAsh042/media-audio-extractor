@@ -17,6 +17,7 @@ namespace MediaAudioExtractor
         private KxPlate _patchPlate, _monitorPlate;
         private Control[] _rowA, _rowB;
         private Panel _colLeft, _colCenter, _colRight;
+        private KxRoot _root;
 
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
@@ -30,6 +31,8 @@ namespace MediaAudioExtractor
             SuspendLayout();
             Text = "KX-9 视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
             Font = Kx9.Ui9;
+            // 无系统标题栏：自绘 KX-9 顶栏与窗口键（WM_NCHITTEST 仍支持拖动/缩放/双击最大化）
+            FormBorderStyle = FormBorderStyle.None;
             ClientSize = new Size(1280, 840);
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = SizeFromClientSize(new Size(1240, 720));
@@ -38,11 +41,13 @@ namespace MediaAudioExtractor
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch (Exception) { }
 
-            Panel root = new Panel();
+            KxRoot root = new KxRoot();
+            _root = root;
             root.Dock = DockStyle.Fill;
             root.BackColor = Color.Transparent;
             // 内容有最小尺寸；窗口更小时出现滚动条，而不是挤压重叠
             root.AutoScroll = true;
+            root.Scroll += delegate { LayoutWindowKeys(1f); };
 
             int colH = Math.Max(720, ClientSize.Height - 92);
             _colLeft = MakeColumn(ColLeftW, colH);
@@ -57,6 +62,21 @@ namespace MediaAudioExtractor
             root.Controls.Add(_colCenter);
             root.Controls.Add(_colRight);
             root.Controls.Add(_colLeft);
+
+            // 自绘窗口键（放在 root 顶部右侧，标题区其余部分可拖动）
+            _btnWinMin = MakeKey("–", 0, 12, 30, 22);
+            _btnWinMin.Click += delegate { WindowState = FormWindowState.Minimized; };
+            _btnWinMax = MakeKey("▢", 0, 12, 30, 22);
+            _btnWinMax.Click += delegate { OnToggleMaximize(); };
+            _btnWinClose = MakeKey("✕", 0, 12, 30, 22);
+            _btnWinClose.Click += delegate { Close(); };
+            _tips.SetToolTip(_btnWinMin, "最小化");
+            _tips.SetToolTip(_btnWinMax, "最大化 / 还原");
+            _tips.SetToolTip(_btnWinClose, "关闭");
+            root.Controls.Add(_btnWinMin);
+            root.Controls.Add(_btnWinMax);
+            root.Controls.Add(_btnWinClose);
+
             Controls.Add(root);
 
             // 格式/滤镜联动（控件全部创建后再挂钩）
@@ -64,6 +84,10 @@ namespace MediaAudioExtractor
             _cmbFormat.SelectedIndexChanged += OnFormatChanged;
             _numFadeIn.ValueChanged += OnExportOptionChanged;
             _numFadeOut.ValueChanged += OnExportOptionChanged;
+            _numGain.ValueChanged += delegate
+            {
+                if (_knobTrim != null) { _knobTrim.SetValueSilent(((double)_numGain.Value + 24.0) / 48.0); }
+            };
             _numGain.ValueChanged += OnExportOptionChanged;
             _chkLowCut.CheckedChanged += OnExportOptionChanged;
             _chkLoudnorm.CheckedChanged += OnExportOptionChanged;
@@ -73,6 +97,19 @@ namespace MediaAudioExtractor
             ResumeLayout(false);
             PerformLayout();
             LayoutKx9();
+        }
+
+        private void OnToggleMaximize()
+        {
+            if (WindowState == FormWindowState.Maximized)
+            {
+                WindowState = FormWindowState.Normal;
+            }
+            else
+            {
+                MaximizedBounds = Screen.FromControl(this).WorkingArea;
+                WindowState = FormWindowState.Maximized;
+            }
         }
 
         private static Panel MakeColumn(int width, int height)
@@ -233,14 +270,28 @@ namespace MediaAudioExtractor
             _chkLoudnorm.Size = new Size(110, 22);
             _chkLoudnorm.FlatStyle = FlatStyle.Flat;
 
-            Label lOrder = MakeCaption("滤镜顺序：低切 → 增益 → 响度 → 淡入 → 淡出", 12, 114, 288);
+            Label lOrder = MakeCaption("滤镜顺序：低切 → 增益 → 响度 → 淡入 → 淡出", 12, 114, 230);
             lOrder.Tag = "muted";
             lOrder.Font = Kx9.Ui8;
+
+            _knobTrim = new KxKnob();
+            _knobTrim.Caption = "TRIM";
+            _knobTrim.Interactive = true;
+            _knobTrim.Location = new Point(250, 78);
+            _knobTrim.Size = new Size(58, 70);
+            _knobTrim.Cursor = Cursors.Hand;
+            _knobTrim.Value = 0.5;
+            _knobTrim.ValueCommitted += delegate
+            {
+                double db = Math.Round(_knobTrim.Value * 48.0 - 24.0, 1, MidpointRounding.AwayFromZero);
+                _numGain.Value = ClampNumeric(db, _numGain.Minimum, _numGain.Maximum);
+            };
+            _tips.SetToolTip(_knobTrim, "输出微调 = 增益（−24 ~ +24 dB）");
 
             shaping.Controls.AddRange(new Control[] { lFadeIn, _numFadeIn, lSec1,
                                                       lFadeOut, _numFadeOut, lSec2,
                                                       lGain, _numGain, lDb,
-                                                      _chkLowCut, _chkLoudnorm, lOrder });
+                                                      _chkLowCut, _chkLoudnorm, lOrder, _knobTrim });
 
             // ---- 03 PATCH ----
             _logDisplay = new KxDisplay();
@@ -500,11 +551,29 @@ namespace MediaAudioExtractor
             _knobMonitor.Caption = "MONITOR LEVEL";
             _knobMonitor.Location = new Point(70, 380);
             _knobMonitor.Size = new Size(152, 142);
+            _knobMonitor.Interactive = true;
+            _knobMonitor.Value = 1.0;
+            _knobMonitor.Cursor = Cursors.Hand;
+            _knobMonitor.ValueCommitted += delegate
+            {
+                _muted = false;
+                _player.SetVolume(_knobMonitor.Value);
+                UpdateVu();
+            };
+            _tips.SetToolTip(_knobMonitor, "试听音量");
 
             _lampPhones = new KxLamp();
             _lampPhones.Caption = "PHONES";
             _lampPhones.Location = new Point(16, 536);
             _lampPhones.Size = new Size(64, 40);
+            _lampPhones.Cursor = Cursors.Hand;
+            _lampPhones.Click += delegate
+            {
+                _muted = !_muted;
+                _player.SetVolume(_muted ? 0 : _knobMonitor.Value);
+                UpdateVu();
+            };
+            _tips.SetToolTip(_lampPhones, "点击静音 / 恢复");
 
             _lampPower = new KxLamp();
             _lampPower.Caption = "POWER";
@@ -529,52 +598,88 @@ namespace MediaAudioExtractor
         }
 
         // ---------------- 自适应布局 ----------------
+        /// <summary>当前 DPI 相对 96 的缩放（布局常量统一乘以它）。</summary>
+        private float UiScale()
+        {
+            float s = 1f;
+            try
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    s = g.DpiX / 96f;
+                }
+            }
+            catch (Exception) { }
+            if (s <= 0 || s > 4) { s = 1f; }
+            return s;
+        }
+
+        private static int Px(int v, float s) { return (int)Math.Round(v * s); }
+
+        private void LayoutWindowKeys(float s)
+        {
+            if (_btnWinClose == null || _root == null) { return; }
+            int kw = _btnWinClose.Width;
+            int dy = _root.AutoScrollPosition.Y;   // 滚动时保持窗口键可见（值为负）
+            int dx = _root.AutoScrollPosition.X;
+            int right = _root.ClientSize.Width + dx - Px(24, s);
+            _btnWinClose.Location = new Point(right - kw, Px(12, s) + dy);
+            _btnWinMax.Location = new Point(_btnWinClose.Left - Px(6, s) - kw, Px(12, s) + dy);
+            _btnWinMin.Location = new Point(_btnWinMax.Left - Px(6, s) - kw, Px(12, s) + dy);
+        }
+
         private void LayoutKx9()
         {
             if (_wavePanel == null || _wave == null) { return; }
+            float s = UiScale();
 
             // 三列：内容保持最小尺寸，窗口更小时由 root 的 AutoScroll 提供滚动条
-            int colH = Math.Max(720, ClientSize.Height - 92);
-            int centerW = Math.Max(576, ClientSize.Width - 52 - ColLeftW - ColRightW);
-            _colLeft.SetBounds(28, 56, ColLeftW, colH);
-            _colCenter.SetBounds(28 + ColLeftW, 56, centerW, colH);
-            _colRight.SetBounds(28 + ColLeftW + centerW, 56, ColRightW, colH);
+            int colH = Math.Max(Px(720, s), ClientSize.Height - Px(92, s));
+            int centerW = Math.Max(Px(576, s),
+                ClientSize.Width - Px(52, s) - Px(ColLeftW, s) - Px(ColRightW, s));
+            _colLeft.SetBounds(Px(28, s), Px(56, s), Px(ColLeftW, s), colH);
+            _colCenter.SetBounds(_colLeft.Left + _colLeft.Width, Px(56, s), centerW, colH);
+            _colRight.SetBounds(_colCenter.Left + centerW, Px(56, s), Px(ColRightW, s), colH);
+            if (_root != null) { _root.CaptionHeight = Px(56, s); }
+            LayoutWindowKeys(s);
 
             // 走纸区
             int pw = _wavePanel.ClientSize.Width;
             int ph = _wavePanel.ClientSize.Height;
-            _wave.SetBounds(12, 46, Math.Max(120, pw - 24), Math.Max(80, ph - 46 - 66));
-            int rowA = ph - 62;
-            int rowB = ph - 31;
+            _wave.SetBounds(Px(12, s), Px(46, s),
+                Math.Max(Px(120, s), pw - Px(24, s)),
+                Math.Max(Px(80, s), ph - Px(46, s) - Px(66, s)));
+            int rowA = ph - Px(62, s);
+            int rowB = ph - Px(31, s);
             for (int i = 0; i < _rowA.Length; i++)
             {
                 bool isLabel = _rowA[i] is Label;
-                _rowA[i].Top = rowA + (isLabel ? 4 : 0);
+                _rowA[i].Top = rowA + (isLabel ? Px(4, s) : 0);
             }
             for (int i = 0; i < _rowB.Length; i++) { _rowB[i].Top = rowB; }
 
             // 传输排：右侧控件贴右
             int tw = _transportPanel.ClientSize.Width;
-            _knobScrub.Left = tw - 10 - _knobScrub.Width;
-            _btnAudition.Left = _knobScrub.Left - 8 - _btnAudition.Width;
+            _knobScrub.Left = tw - Px(10, s) - _knobScrub.Width;
+            _btnAudition.Left = _knobScrub.Left - Px(8, s) - _btnAudition.Width;
 
             // 导出行
             int ew = _exportPanel.ClientSize.Width;
-            _btnExport.Left = ew - 12 - _btnExport.Width;
-            _txtName.Width = Math.Max(120, _btnOpenDir.Left - 12 - 6);
-            _lblSelLen.Left = _btnOpenDir.Right + 6;
-            _lblSelLen.Width = Math.Max(60, ew - 12 - _lblSelLen.Left);
-            _lblExportStatus.Width = Math.Max(120, _btnExport.Left - 12 - 10);
+            _btnExport.Left = ew - Px(12, s) - _btnExport.Width;
+            _txtName.Width = Math.Max(Px(120, s), _btnOpenDir.Left - Px(12, s) - Px(6, s));
+            _lblSelLen.Left = _btnOpenDir.Right + Px(6, s);
+            _lblSelLen.Width = Math.Max(Px(60, s), ew - Px(12, s) - _lblSelLen.Left);
+            _lblExportStatus.Width = Math.Max(Px(120, s), _btnExport.Left - Px(12, s) - Px(10, s));
 
             // 03 PATCH：日志窗随面板高度伸缩，铭牌贴底
             int pph = _patchPanel.ClientSize.Height;
-            _patchPlate.Top = pph - 10 - _patchPlate.Height;
-            int logH = Math.Max(50, _patchPlate.Top - 6 - 28);
+            _patchPlate.Top = pph - Px(10, s) - _patchPlate.Height;
+            int logH = Math.Max(Px(50, s), _patchPlate.Top - Px(6, s) - Px(28, s));
             _logDisplay.Height = logH;
-            _txtLog.Height = Math.Max(20, logH - 30);
+            _txtLog.Height = Math.Max(Px(20, s), logH - Px(30, s));
 
             // 04 MONITOR：铭牌贴底
-            _monitorPlate.Top = _monitorPanel.ClientSize.Height - 10 - _monitorPlate.Height;
+            _monitorPlate.Top = _monitorPanel.ClientSize.Height - Px(10, s) - _monitorPlate.Height;
         }
 
         // ---------------- 小工具 ----------------
@@ -668,7 +773,7 @@ namespace MediaAudioExtractor
             _vuR.SetTarget(level * 0.85);
             _vuL.Advance();
             _vuR.Advance();
-            _lampPhones.On = _player.IsOpen;
+            _lampPhones.On = _player.IsOpen && !_muted;
             _lampPower.On = _toolsReady || _session != null;
             _lampSignal.On = _player.IsPlaying || _busy;
             if (_knobScrub != null && _wave.Duration > 0)
@@ -717,6 +822,21 @@ namespace MediaAudioExtractor
                 {
                     g.DrawLine(sh, 2, h - 3, w - 3, h - 3);
                 }
+                // 机壳倒角 + 四角螺丝
+                using (Pen bev = new Pen(Color.FromArgb(90, 230, 232, 204)))
+                {
+                    g.DrawLine(bev, 3, 3, w - 4, 3);
+                    g.DrawLine(bev, 3, 3, 3, h - 4);
+                }
+                using (Pen bev2 = new Pen(Color.FromArgb(110, 14, 16, 10)))
+                {
+                    g.DrawLine(bev2, 3, h - 4, w - 4, h - 4);
+                    g.DrawLine(bev2, w - 4, 3, w - 4, h - 4);
+                }
+                Kx9.Screw(g, new Point(13, 13), 11);
+                Kx9.Screw(g, new Point(w - 14, 13), 11);
+                Kx9.Screw(g, new Point(13, h - 14), 11);
+                Kx9.Screw(g, new Point(w - 14, h - 14), 11);
 
                 // 左缘 DATA 布标
                 Rectangle data = new Rectangle(4, 150, 20, Math.Max(80, h - 420));
@@ -738,7 +858,7 @@ namespace MediaAudioExtractor
                     Kx9.Stencil9, new Point(118, 12), Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
                 string serial = "SER. NO. 07-114   24 V DC · 4.2 KG";
                 Size ss = TextRenderer.MeasureText(g, serial, Kx9.Stencil8);
-                TextRenderer.DrawText(g, serial, Kx9.Stencil8, new Point(w - ss.Width - 28, 16),
+                TextRenderer.DrawText(g, serial, Kx9.Stencil8, new Point(w - ss.Width - 150, 16),
                     Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
 
                 // 底栏
