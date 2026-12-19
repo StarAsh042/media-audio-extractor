@@ -60,6 +60,10 @@ namespace MediaAudioExtractor
         private int _headerH = 56, _footerH = 36;
         private Size _lastLayoutSize;
         private bool _inSizeMove;   // 正在拖动边框/最大化动画：期间拉伸缓存，松手后再排版
+        private bool _staleLayers;  // 尺寸已变但图层尚未重新烘焙（延迟到窗口稳定后）
+        private System.Windows.Forms.Timer _settleTimer;
+        private string _hover;
+        private bool _helpMode;
 
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
@@ -184,6 +188,16 @@ namespace MediaAudioExtractor
             _chkLoudnorm.CheckedChanged += OnExportOptionChanged;
 
             Resize += delegate { if (!_inSizeMove) { LayoutKx9(); } };
+
+            // 尺寸稳定后再重新烘焙图层（最大化/还原先立即拉伸旧图层，避免卡顿）
+            _settleTimer = new System.Windows.Forms.Timer();
+            _settleTimer.Interval = 160;
+            _settleTimer.Tick += delegate
+            {
+                _settleTimer.Stop();
+                _staleLayers = false;
+                if (_canvas != null) { _canvas.Invalidate(); }
+            };
             ResumeLayout(false);
             PerformLayout();
             LayoutKx9();
@@ -330,6 +344,7 @@ namespace MediaAudioExtractor
             _hitFixed["winClose"] = new Rectangle(kx, Px(12, s), kw, kh);
             _hitFixed["winMax"] = new Rectangle(kx - Px(6, s) - kw, Px(12, s), kw, kh);
             _hitFixed["winMin"] = new Rectangle(kx - Px(12, s) - kw * 2, Px(12, s), kw, kh);
+            _hitFixed["help"] = new Rectangle(kx - Px(18, s) - kw * 3, Px(12, s), kw, kh);
 
             // 画布的最小可滚动区域：内容按虚拟坐标排布，小窗口时统一滚动
             int needW = _rcMonitor.Right + Px(24, s);
@@ -341,8 +356,16 @@ namespace MediaAudioExtractor
             if (_lastLayoutSize != ClientSize)
             {
                 _lastLayoutSize = ClientSize;
-                if (_caseLayer != null) { _caseLayer.Dispose(); _caseLayer = null; }
-                if (_contentLayer != null) { _contentLayer.Dispose(); _contentLayer = null; }
+                if (_caseLayer != null)
+                {
+                    // 先继续拉伸旧图层，等窗口尺寸稳定后再烘焙
+                    _staleLayers = true;
+                    if (_settleTimer != null)
+                    {
+                        _settleTimer.Stop();
+                        _settleTimer.Start();
+                    }
+                }
             }
             _canvas.Invalidate();
         }
@@ -368,21 +391,29 @@ namespace MediaAudioExtractor
         internal void PaintMachine(Graphics g)
         {
             if (_canvas == null || _hit.Count == 0) { return; }
-            // 交互缩放期间：直接拉伸已有图层（便宜），松手后再重新烘焙与排版
-            if (_inSizeMove && _caseLayer != null && _staticSize != ClientSize)
+            bool stretch = (_inSizeMove || _staleLayers) && _caseLayer != null && _staticSize != ClientSize;
+            if (stretch)
             {
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 g.DrawImage(_caseLayer, new Rectangle(Point.Empty, ClientSize));
-                g.DrawImage(_contentLayer, new Rectangle(Point.Empty, ClientSize));
-                return;
             }
-            EnsureLayers();
-            if (_caseLayer != null) { g.DrawImageUnscaled(_caseLayer, 0, 0); }
+            else
+            {
+                EnsureLayers();
+                if (_caseLayer != null) { g.DrawImageUnscaled(_caseLayer, 0, 0); }
+            }
 
             Point scroll = _canvas.AutoScrollPosition;
             GraphicsState st = g.Save();
             g.TranslateTransform(scroll.X, scroll.Y);
-            if (_contentLayer != null) { g.DrawImageUnscaled(_contentLayer, 0, 0); }
+            if (stretch && _contentLayer != null)
+            {
+                g.DrawImage(_contentLayer, new Rectangle(Point.Empty, ClientSize));
+            }
+            else if (!stretch && _contentLayer != null)
+            {
+                g.DrawImageUnscaled(_contentLayer, 0, 0);
+            }
             PaintDynamic(g);
             g.Restore(st);
 
@@ -390,6 +421,47 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, RF("winMin"), "–", KxKeyKind.Plastic, true, false, _pressed == "winMin");
             KxPaint.Key(g, RF("winMax"), "□", KxKeyKind.Plastic, true, false, _pressed == "winMax");
             KxPaint.Key(g, RF("winClose"), "✕", KxKeyKind.Plastic, true, false, _pressed == "winClose");
+            KxPaint.Key(g, RF("help"), "?", KxKeyKind.Plastic, true, _helpMode, _pressed == "help");
+            if (_helpMode) { PaintHelp(g); }
+        }
+
+        /// <summary>F1 帮助模式：压暗全屏并描边所有可交互区域。</summary>
+        private void PaintHelp(Graphics g)
+        {
+            using (SolidBrush dim = new SolidBrush(Color.FromArgb(165, 8, 12, 6)))
+            {
+                g.FillRectangle(dim, ClientRectangle);
+            }
+            using (Pen hp = new Pen(Color.FromArgb(235, Kx9.Amber), 2f))
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(34, Kx9.Amber)))
+            {
+                foreach (KeyValuePair<string, Rectangle> kv in _hit)
+                {
+                    Kx9.FillRound(g, kv.Value, 4, fill);
+                    Kx9.DrawRound(g, kv.Value, 4, hp);
+                }
+                foreach (KeyValuePair<string, Rectangle> kv in _hitFixed)
+                {
+                    Kx9.FillRound(g, kv.Value, 4, fill);
+                    Kx9.DrawRound(g, kv.Value, 4, hp);
+                }
+                // 真实子控件（输入框、下拉、数值、波形、日志）也描边
+                Point scroll = _canvas.AutoScrollPosition;
+                foreach (Control c in _canvas.Controls)
+                {
+                    if (!c.Visible || c.Width < 8 || c.Height < 8) { continue; }
+                    Rectangle cr = c.Bounds;
+                    cr.Offset(scroll);
+                    cr.Inflate(2, 2);
+                    Kx9.DrawRound(g, cr, 4, hp);
+                }
+            }
+            string hint = "琥珀色描边 = 可点击 / 可拖动 · 按 F1 或点击任意处退出";
+            Size sz = TextRenderer.MeasureText(g, hint, Kx9.Ui9);
+            Rectangle box = new Rectangle((Width - sz.Width) / 2 - 12, Height - 66, sz.Width + 24, 30);
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, 24, 32, 24))) { g.FillRectangle(bg, box); }
+            using (Pen bp = new Pen(Kx9.Amber)) { g.DrawRectangle(bp, box); }
+            Kx9.CenterText(g, hint, Kx9.Ui9, Kx9.Amber, box);
         }
 
         private Rectangle RF(string id)
@@ -461,6 +533,20 @@ namespace MediaAudioExtractor
                 _lampPowerOn, Kx9.Lamp, "POWER");
             KxPaint.Lamp(g, new Rectangle(_rcMonitor.X + Px(192, s), _rcMonitor.Y + Px(536, s), Px(64, s), Px(40, s)),
                 _lampSignalOn, Kx9.PlayRed, "SIGNAL");
+
+            // 悬停高亮：一眼看出当前可交互的元素
+            if (_hover != null && !_helpMode)
+            {
+                Rectangle hr = R(_hover);
+                if (hr == Rectangle.Empty) { hr = RF(_hover); }
+                if (hr != Rectangle.Empty)
+                {
+                    using (Pen hp = new Pen(Color.FromArgb(190, Kx9.Amber), 2f))
+                    {
+                        Kx9.DrawRound(g, new Rectangle(hr.X + 1, hr.Y + 1, hr.Width - 3, hr.Height - 3), 4, hp);
+                    }
+                }
+            }
         }
 
         private void EnsureLayers()
@@ -479,13 +565,13 @@ namespace MediaAudioExtractor
             using (Graphics g = Graphics.FromImage(_contentLayer))
             {
                 float s = _layoutScale;
-                KxPaint.Panel(g, _rcSource, "01 SOURCE", "INPUT");
-                KxPaint.Panel(g, _rcShaping, "02 SHAPING", "SIGNAL");
-                KxPaint.Panel(g, _rcPatch, "03 PATCH", "LINE OUT");
+                KxPaint.Panel(g, _rcSource, "01 SOURCE · 来源", "INPUT");
+                KxPaint.Panel(g, _rcShaping, "02 SHAPING · 处理", "SIGNAL");
+                KxPaint.Panel(g, _rcPatch, "03 PATCH · 状态", "LINE OUT");
                 KxPaint.Panel(g, _rcWavePanel, "", "");
                 KxPaint.Panel(g, _rcTransport, "", "");
-                KxPaint.Panel(g, _rcExport, "EXPORT", "MASTER");
-                KxPaint.Panel(g, _rcMonitor, "04 MONITOR", "OUT");
+                KxPaint.Panel(g, _rcExport, "EXPORT · 导出", "MASTER");
+                KxPaint.Panel(g, _rcMonitor, "04 MONITOR · 监听", "OUT");
 
                 KxPaint.Display(g, _rcSrcDisplay);
                 KxPaint.Display(g, _rcLogDisplay);
@@ -667,6 +753,12 @@ namespace MediaAudioExtractor
         internal void CanvasMouseDown(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) { return; }
+            if (_helpMode)
+            {
+                _helpMode = false;
+                _canvas.Invalidate();
+                return;
+            }
             string id = HitId(e.Location);
             if (id != null)
             {
@@ -708,6 +800,7 @@ namespace MediaAudioExtractor
                 return;
             }
             string id = HitId(e.Location);
+            if (id != _hover) { _hover = id; _canvas.Invalidate(); }
             Cursor want = id != null ? Cursors.Hand
                         : NonClientHit(e.Location) == 2 ? Cursors.SizeAll
                         : Cursors.Default;
@@ -734,12 +827,13 @@ namespace MediaAudioExtractor
 
         internal void CanvasMouseLeave()
         {
+            _hover = null;
             if (_pressed != null || _dragging != null)
             {
                 _pressed = null;
                 _dragging = null;
-                _canvas.Invalidate();
             }
+            _canvas.Invalidate();
         }
 
         internal void CanvasDoubleClick()
@@ -753,6 +847,7 @@ namespace MediaAudioExtractor
             if (id == "winMin") { WindowState = FormWindowState.Minimized; return; }
             if (id == "winMax") { OnToggleMaximize(); return; }
             if (id == "winClose") { Close(); return; }
+            if (id == "help") { _helpMode = !_helpMode; _canvas.Invalidate(); return; }
             if (id == "tabWave") { SetWaveTab(false); return; }
             if (id == "tabChart") { SetWaveTab(true); return; }
             if (id.StartsWith("fmt", StringComparison.Ordinal))
@@ -907,6 +1002,7 @@ namespace MediaAudioExtractor
         {
             if (disposing)
             {
+                if (_settleTimer != null) { _settleTimer.Dispose(); _settleTimer = null; }
                 if (_caseLayer != null) { _caseLayer.Dispose(); _caseLayer = null; }
                 if (_contentLayer != null) { _contentLayer.Dispose(); _contentLayer = null; }
             }

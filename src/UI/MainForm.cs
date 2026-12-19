@@ -388,6 +388,14 @@ namespace MediaAudioExtractor
             Keys key = keyData & Keys.KeyCode;
             Keys mods = keyData & Keys.Modifiers;
 
+            // F1：帮助模式（高亮所有可交互区域）
+            if (key == Keys.F1)
+            {
+                _helpMode = !_helpMode;
+                if (_canvas != null) { _canvas.Invalidate(); }
+                return true;
+            }
+
             // 隐藏手势只观察普通 ↓，不吞键
             if (key == Keys.Down && mods == Keys.None)
             {

@@ -42,6 +42,14 @@ namespace MediaAudioExtractor
 
             if (png != null) { Save(f, png, report); }
 
+            // 帮助模式（F1）：高亮全部可交互区域，同时验证快捷键路径
+            f.ProbeKey(Keys.F1);
+            Pump(200);
+            Snapshot(f, "帮助模式（F1）", report);
+            if (png != null) { Save(f, System.IO.Path.ChangeExtension(png, ".help.png"), null); }
+            f.ProbeKey(Keys.F1);
+            Pump(100);
+
             f.Size = new Size(f.Width + 100, f.Height + 50);
             Pump(500);
             Snapshot(f, "放大后 " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
