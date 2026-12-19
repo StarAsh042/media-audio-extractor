@@ -1,17 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
@@ -21,45 +14,21 @@ namespace MediaAudioExtractor
         public event Action<string> Status;
         public event Action<int> Progress;      // -1 = 不确定进度
 
-        private readonly object _lock = new object();
-        private Process _proc;
-        private volatile bool _cancel;
-
         /// <summary>整段波形的包络桶数（约一桶一像素）。</summary>
         public const int PeakBuckets = 1400;
 
-        public void Cancel()
-        {
-            _cancel = true;
-            Process p;
-            lock (_lock) { p = _proc; }
-            if (p != null)
-            {
-                try
-                {
-                    ProcessStartInfo psi = new ProcessStartInfo("taskkill", "/PID " + p.Id + " /T /F");
-                    psi.UseShellExecute = false;
-                    psi.CreateNoWindow = true;
-                    Process.Start(psi);
-                }
-                catch (Exception) { }
-            }
-        }
-
         // ============ 一、下载【完整音频】并生成试听 WAV ============
         public AudioSession DownloadWhole(string url, string outDir, string quality, string workDir,
+                                          CancellationToken token,
                                           Action<double, float[], double> onProgress = null)
         {
+            token.ThrowIfCancellationRequested();
+            url = SourceInput.NormalizeOrThrow(url, EmitLog);
+            token.ThrowIfCancellationRequested();
             Tools.Ensure();
-            _cancel = false;
-            // 网址会被拼进 yt-dlp 命令行，先挡住能突破引号边界的输入
-            if (!SourceInput.IsSafeUrl(url))
-            {
-                throw new InvalidOperationException(
-                    "网址无效：只接受以 http:// 或 https:// 开头、且不含引号或空白的网址。");
-            }
-            url = ApplyUrlFix(url);
-            ResetWorkDir(workDir);
+            token.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(workDir);
+            Directory.CreateDirectory(outDir);
 
             string template = Path.Combine(workDir, "media.%(ext)s");
             string titleFile = Path.Combine(workDir, "title.txt");
@@ -71,8 +40,8 @@ namespace MediaAudioExtractor
                           " -o " + CmdLine.Quote(template) + " " + CmdLine.Quote(url);
 
             EmitStatus("正在下载完整音频 …");
-            int code = RunYtDlp(args);
-            ThrowIfCancelled();
+            int code = RunYtDlp(args, token);
+            token.ThrowIfCancellationRequested();
             if (code != 0)
             {
                 throw new InvalidOperationException("下载失败（yt-dlp 退出码 " + code +
@@ -90,24 +59,28 @@ namespace MediaAudioExtractor
             EmitLog("已下载音频：" + Path.GetFileName(src) + "（" + (new FileInfo(src).Length / 1024) + " KB）");
             EmitLog("标题：" + title);
 
-            double dur = ProbeDuration(src);
+            token.ThrowIfCancellationRequested();
+            double dur = ProbeDuration(src, token);
             EmitLog("完整时长：" + Fmt.Len(dur) + "（" + dur.ToString("0.0") + " 秒）");
-
-            // 波形缓存 WAV：44.1k 单声道；超长音频降到 22.05k 以控制体积。
-            // 解码与包络计算在同一次 ffmpeg 调用里完成，界面可边解码边画波形。
-            if (dur <= 0.05)
+            token.ThrowIfCancellationRequested();
+            if (dur < Limits.MinClipSeconds)
             {
                 throw new InvalidOperationException("音频时长为 0，无法试听与裁剪。");
             }
+
+            // 波形缓存 WAV：44.1k 单声道；超长音频降到 22.05k 以控制体积。
+            // 解码与包络计算在同一次 ffmpeg 调用里完成，界面可边解码边画波形。
             int rate = dur > 900 ? 22050 : 44100;
             string wav = NewPreviewWavPath(workDir);
             EmitStatus("正在解码并绘制波形（" + rate / 1000 + " kHz 单声道）…");
-            float[] peaks = DecodeWithPeaks(src, wav, rate, PeakBuckets, dur, onProgress);
-            ThrowIfCancelled();
+            float[] peaks = DecodeWithPeaks(src, wav, rate, PeakBuckets, dur, token, onProgress);
+            token.ThrowIfCancellationRequested();
 
             // 完整音频保存到用户目录（中文/空格路径由 .NET 处理，不交给外部程序）
-            string keepName = Naming.SanitizeName(title) + Path.GetExtension(src);
+            string srcExt = Path.GetExtension(src);
+            string keepName = Naming.ExportFileName(title, "", srcExt, 120, "audio");
             string keepPath = Naming.UniquePath(Path.Combine(outDir, keepName));
+            token.ThrowIfCancellationRequested();
             File.Copy(src, keepPath, false);
             EmitLog("完整音频已保存：" + keepPath);
 
@@ -130,55 +103,58 @@ namespace MediaAudioExtractor
         }
 
         // ============ 一B、下载【完整视频】（不解码、不生成波形） ============
-        public string DownloadVideo(string url, string outDir, string quality, string workDir)
+        public string DownloadVideo(string url, string outDir, string quality, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
+            url = SourceInput.NormalizeOrThrow(url, EmitLog);
+            token.ThrowIfCancellationRequested();
             Tools.Ensure();
-            _cancel = false;
-            // 网址会被拼进 yt-dlp 命令行，先挡住能突破引号边界的输入
-            if (!SourceInput.IsSafeUrl(url))
+            token.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(outDir);
+
+            // 视频下载使用独立工作目录，绝不触碰当前音频会话的 session-* 目录
+            using (Workspace ws = Workspace.CreateVideo())
             {
-                throw new InvalidOperationException(
-                    "网址无效：只接受以 http:// 或 https:// 开头、且不含引号或空白的网址。");
+                string workDir = ws.Dir;
+                string template = Path.Combine(workDir, "media.%(ext)s");
+                string titleFile = Path.Combine(workDir, "title.txt");
+                string args = "--no-warnings --newline --no-playlist --no-mtime" +
+                              " --print-to-file " + CmdLine.Quote("%(title)s") + " " + CmdLine.Quote(titleFile) +
+                              " --retries 10 --fragment-retries 10 --socket-timeout 20" +
+                              " --ffmpeg-location " + CmdLine.Quote(Tools.Dir) +
+                              " --merge-output-format mp4" +
+                              " -f " + VideoQualitySelector(quality) +
+                              " -o " + CmdLine.Quote(template) + " " + CmdLine.Quote(url);
+
+                EmitStatus("正在下载视频 …");
+                int code = RunYtDlp(args, token);
+                token.ThrowIfCancellationRequested();
+                if (code != 0)
+                {
+                    throw new InvalidOperationException("视频下载失败（yt-dlp 退出码 " + code +
+                        "）。请检查网址是否正确，或该内容是否需要登录。");
+                }
+
+                string src = PickMediaFile(workDir);
+                if (src == null)
+                {
+                    EmitLog("工作目录内容：" + ListDir(workDir));
+                    throw new InvalidOperationException("没有找到下载到的视频文件。");
+                }
+                string title = ReadFirstLine(titleFile);
+                if (string.IsNullOrEmpty(title)) { title = "video"; }
+                EmitLog("已下载视频：" + Path.GetFileName(src) + "（" + (new FileInfo(src).Length / 1024) + " KB）");
+                EmitLog("标题：" + title);
+
+                // 完整视频保存到用户目录（中文/空格路径由 .NET 处理，不交给外部程序）
+                string srcExt = Path.GetExtension(src);
+                string keepName = Naming.ExportFileName(title, "", srcExt, 120, "video");
+                string keepPath = Naming.UniquePath(Path.Combine(outDir, keepName));
+                token.ThrowIfCancellationRequested();
+                File.Copy(src, keepPath, false);
+                EmitLog("视频已保存：" + keepPath);
+                return keepPath;
             }
-            url = ApplyUrlFix(url);
-            ResetWorkDir(workDir);
-
-            string template = Path.Combine(workDir, "media.%(ext)s");
-            string titleFile = Path.Combine(workDir, "title.txt");
-            string args = "--no-warnings --newline --no-playlist --no-mtime" +
-                          " --print-to-file " + CmdLine.Quote("%(title)s") + " " + CmdLine.Quote(titleFile) +
-                          " --retries 10 --fragment-retries 10 --socket-timeout 20" +
-                          " --ffmpeg-location " + CmdLine.Quote(Tools.Dir) +
-                          " --merge-output-format mp4" +
-                          " -f " + VideoQualitySelector(quality) +
-                          " -o " + CmdLine.Quote(template) + " " + CmdLine.Quote(url);
-
-            EmitStatus("正在下载视频 …");
-            int code = RunYtDlp(args);
-            ThrowIfCancelled();
-            if (code != 0)
-            {
-                throw new InvalidOperationException("视频下载失败（yt-dlp 退出码 " + code +
-                    "）。请检查网址是否正确，或该内容是否需要登录。");
-            }
-
-            string src = PickMediaFile(workDir);
-            if (src == null)
-            {
-                EmitLog("工作目录内容：" + ListDir(workDir));
-                throw new InvalidOperationException("没有找到下载到的视频文件。");
-            }
-            string title = ReadFirstLine(titleFile);
-            if (string.IsNullOrEmpty(title)) { title = "video"; }
-            EmitLog("已下载视频：" + Path.GetFileName(src) + "（" + (new FileInfo(src).Length / 1024) + " KB）");
-            EmitLog("标题：" + title);
-
-            // 完整视频保存到用户目录（中文/空格路径由 .NET 处理，不交给外部程序）
-            string keepName = Naming.SanitizeName(title) + Path.GetExtension(src);
-            string keepPath = Naming.UniquePath(Path.Combine(outDir, keepName));
-            File.Copy(src, keepPath, false);
-            EmitLog("视频已保存：" + keepPath);
-            return keepPath;
         }
 
         private static string VideoQualitySelector(string quality)
@@ -189,16 +165,13 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
-        /// 载入本地音频/视频文件：跳过 yt-dlp，也**不复制原文件** ——
-        /// 直接以原路径交给 ffmpeg / 播放器，省掉一份等体积的磁盘副本。
-        /// 试听直接播放原文件（WpfPlayer 走 Media Foundation），
-        /// 因此这里生成的 WAV 只作为「按区间快速读取波形」的缓存，不再是试听文件。
+        /// 载入本地音频/视频文件：跳过 yt-dlp，也不复制原文件 ——
+        /// 直接以原路径交给 ffmpeg / 播放器；生成的 WAV 仅作为「按区间快速读取波形」的缓存。
         /// </summary>
-        public AudioSession LoadLocal(string path, string workDir,
+        public AudioSession LoadLocal(string path, string workDir, CancellationToken token,
                                       Action<double, float[], double> onProgress = null)
         {
-            Tools.Ensure();
-            _cancel = false;
+            token.ThrowIfCancellationRequested();
 
             // 网络（UNC）路径会在载入时向该主机发起 SMB 连接，可能把本机 NTLM 凭据交给对方，
             // 因此直接拒绝，要求先复制到本地磁盘。
@@ -208,11 +181,15 @@ namespace MediaAudioExtractor
                     "不支持网络路径（\\\\ 开头）。载入它会向该地址发起 SMB 连接并可能泄露本机凭据；" +
                     "请先把文件复制到本地磁盘再载入。");
             }
-
-            ResetWorkDir(workDir);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                throw new FileNotFoundException("找不到本地文件：" + path, path);
+            }
+            Tools.Ensure();
+            token.ThrowIfCancellationRequested();
+            Directory.CreateDirectory(workDir);
 
             string src = path;
-
             EmitStatus("正在载入本地文件 …");
             EmitProgress(-1);
 
@@ -221,20 +198,21 @@ namespace MediaAudioExtractor
             EmitLog("本地文件：" + path + "（" + (new FileInfo(path).Length / 1024) + " KB）");
             EmitLog("标题：" + title);
 
-            double dur = ProbeDuration(src);
+            token.ThrowIfCancellationRequested();
+            double dur = ProbeDuration(src, token);
             EmitLog("完整时长：" + Fmt.Len(dur) + "（" + dur.ToString("0.0") + " 秒）");
-            if (dur <= 0.05)
+            token.ThrowIfCancellationRequested();
+            if (dur < Limits.MinClipSeconds)
             {
                 throw new InvalidOperationException("音频时长为 0，或无法识别该文件格式。");
             }
 
             // 波形缓存 WAV：与下载路径同规则，44.1k 单声道；超长音频降到 22.05k 以控制体积。
-            // 解码与包络计算在同一次 ffmpeg 调用里完成，界面可边解码边画波形。
             int rate = dur > 900 ? 22050 : 44100;
             string wav = NewPreviewWavPath(workDir);
             EmitStatus("正在解码并绘制波形（" + rate / 1000 + " kHz 单声道）…");
-            float[] peaks = DecodeWithPeaks(src, wav, rate, PeakBuckets, dur, onProgress);
-            ThrowIfCancelled();
+            float[] peaks = DecodeWithPeaks(src, wav, rate, PeakBuckets, dur, token, onProgress);
+            token.ThrowIfCancellationRequested();
 
             AudioSession s = new AudioSession();
             s.SourcePath = src;
@@ -248,23 +226,6 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
-        /// 清空并重建工作目录。若目录内仍有文件被占用（例如上一份试听 WAV 尚被播放器持有），
-        /// 删除会失败 —— 此时只记录日志并继续：试听文件名是唯一的，不会互相覆盖。
-        /// </summary>
-        private void ResetWorkDir(string workDir)
-        {
-            if (Directory.Exists(workDir))
-            {
-                try { Directory.Delete(workDir, true); }
-                catch (Exception)
-                {
-                    EmitLog("⚠ 工作目录未能完全清空（有文件仍被占用）；本次改用新的试听文件名，不影响载入。");
-                }
-            }
-            Directory.CreateDirectory(workDir);
-        }
-
-        /// <summary>
         /// 试听 WAV 使用唯一文件名：万一上一份仍被外部程序占用，
         /// 也不会因为无法覆盖而让新的载入失败。
         /// </summary>
@@ -274,8 +235,7 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
-        /// ffmpeg 生成试听文件失败时，依据 stderr 给出更贴近真实原因的提示
-        /// （例如「Permission denied」其实是被占用，而非文件格式有问题）。
+        /// ffmpeg 生成试听文件失败时，依据 stderr 给出更贴近真实原因的提示。
         /// </summary>
         private static string PreviewFailHint(string note)
         {
@@ -295,36 +255,52 @@ namespace MediaAudioExtractor
 
         // ============ 二、从本地文件裁剪出片段 ============
         public string CutLocalFile(string src, double start, double dur, string format,
-                                   string outDir, string baseName, string workDir)
+                                   string outDir, string baseName, CancellationToken token)
         {
-            Tools.Ensure();
-            _cancel = false;
-            // 以前这里把 0 或负数悄悄钳成 0.001 秒，结果「空选区」也能导出一个 0.05 秒的文件，
-            // 与 GUI（直接提示「选区太短」）行为不一致。现在两端统一为明确报错。
-            if (dur <= 0.05)
+            token.ThrowIfCancellationRequested();
+            if (!Limits.IsValidClipDuration(dur))
             {
                 throw new InvalidOperationException(
                     "选区为空或过短：结束时间必须大于开始时间，且不短于 0.05 秒。");
             }
+            Tools.Ensure();
+            token.ThrowIfCancellationRequested();
             string ext = Naming.NormalizeFormat(format);
-            string tmpOut = Path.Combine(workDir, "export_" + Guid.NewGuid().ToString("N").Substring(0, 8) + "." + ext);
-            string note;
-            EmitStatus("正在裁剪并转码 …");
-            EmitProgress(-1);
-            int code = RunFfmpeg(FfmpegArgs.Build(src, tmpOut, ext, start, dur), out note);
-            ThrowIfCancelled();
-            if (code != 0)
+            Directory.CreateDirectory(outDir);
+
+            // 每次导出使用独立临时目录：成功、失败、取消都会在 Dispose 时清理临时文件
+            using (Workspace ws = Workspace.CreateExport())
             {
-                throw new InvalidOperationException("裁剪失败（ffmpeg 退出码 " + code + "）。" +
-                    (note.Length > 0 ? " " + note : ""));
+                string tmpOut = Path.Combine(ws.Dir, "export-" + Guid.NewGuid().ToString("N").Substring(0, 8) + "." + ext);
+                string note;
+                EmitStatus("正在裁剪并转码 …");
+                EmitProgress(-1);
+                int code = RunFfmpeg(FfmpegArgs.Build(src, tmpOut, ext, start, dur), token, out note);
+                token.ThrowIfCancellationRequested();
+                if (code != 0)
+                {
+                    throw new InvalidOperationException("裁剪失败（ffmpeg 退出码 " + code + "）。" +
+                        (note.Length > 0 ? " " + note : ""));
+                }
+                if (!File.Exists(tmpOut))
+                {
+                    throw new InvalidOperationException("裁剪失败：没有生成输出文件。");
+                }
+                string name = Naming.PrepareBaseName(baseName, ext, "audio");
+                string finalPath = Naming.UniquePath(Path.Combine(outDir, name + "." + ext));
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    File.Copy(tmpOut, finalPath, false);
+                }
+                catch (Exception)
+                {
+                    try { if (File.Exists(finalPath)) { File.Delete(finalPath); } } catch (Exception) { }
+                    throw;
+                }
+                EmitLog("已保存：" + finalPath);
+                return finalPath;
             }
-            string name = Naming.SanitizeName(baseName);
-            if (name.Length == 0) { name = "audio"; }
-            string finalPath = Naming.UniquePath(Path.Combine(outDir, name + "." + ext));
-            File.Copy(tmpOut, finalPath, false);
-            try { File.Delete(tmpOut); } catch (Exception) { }
-            EmitLog("已保存：" + finalPath);
-            return finalPath;
         }
 
         // ============ 三、波形峰值 ============
@@ -338,14 +314,13 @@ namespace MediaAudioExtractor
         /// 一次 ffmpeg 调用同时做两件事：
         ///   · 把 16bit 单声道 PCM 写到 stdout —— 供「边解码边算包络」，实现渐进绘制
         ///   · 写出 WAV 文件 —— 供后续放大时按区间快速读取波形
-        /// 因此只解码一遍，不会比原来多花一倍时间。
-        /// onProgress(duration, peaks, fraction)：开始时给 (dur, null, 0)，
-        /// 之后定期给已解码部分的包络副本与进度，供界面增量刷新。
+        /// onProgress(duration, peaks, fraction)：开始时给 (dur, null, 0)。
         /// </summary>
         public float[] DecodeWithPeaks(string src, string wavPath, int rate, int buckets,
-                                       double duration, Action<double, float[], double> onProgress)
+                                       double duration, CancellationToken token,
+                                       Action<double, float[], double> onProgress)
         {
-            _cancel = false;
+            token.ThrowIfCancellationRequested();
             if (buckets < 16) { buckets = 16; }
             float[] peaks = new float[buckets];
             long totalSamples = (long)Math.Max(1.0, duration * rate);
@@ -366,102 +341,139 @@ namespace MediaAudioExtractor
             using (Process p = new Process())
             {
                 p.StartInfo = psi;
-                lock (_lock) { _proc = p; }
+                StringBuilder errBuf = new StringBuilder();
+                object errLock = new object();
+                DataReceivedEventHandler errHandler = delegate(object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data == null) { return; }
+                    lock (errLock)
+                    {
+                        if (errBuf.Length < 4000) { errBuf.AppendLine(e.Data); }
+                    }
+                };
+                p.ErrorDataReceived += errHandler;
                 try
                 {
                     p.Start();
+                }
+                catch (Exception ex)
+                {
+                    if (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+                    throw new InvalidOperationException("无法启动解码进程：" + ex.Message);
+                }
 
-                    // stderr 必须持续读走，否则管道写满会把 ffmpeg 卡死
-                    StringBuilder errBuf = new StringBuilder();
-                    Thread errReader = new Thread(new ThreadStart(delegate
+                using (token.Register(delegate { ProcessRunner.KillTreeAsync(p); }))
+                {
+                    try
                     {
-                        try
+                        // stderr 必须持续读走，否则管道写满会把 ffmpeg 卡死；
+                        // 用 BeginErrorReadLine 异步读取，WaitForExit 后再读缓冲区，避免线程竞争。
+                        p.BeginErrorReadLine();
+                        Stream input = p.StandardOutput.BaseStream;
+                        byte[] buf = new byte[1 << 16];
+                        long done = 0;
+                        long lastPost = -1000;
+                        Stopwatch sw = Stopwatch.StartNew();
+
+                        while (true)
                         {
-                            string line;
-                            while ((line = p.StandardError.ReadLine()) != null)
+                            if (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+                            int got;
+                            try { got = input.Read(buf, 0, buf.Length); }
+                            catch (Exception)
                             {
-                                if (errBuf.Length < 4000) { errBuf.AppendLine(line); }
+                                if (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+                                break;
+                            }
+                            if (got <= 0) { break; }
+
+                            int frames = got / 2;
+                            for (int k = 0; k < frames; k++)
+                            {
+                                int v = (short)(buf[k * 2] | (buf[k * 2 + 1] << 8));
+                                int a = v < 0 ? -v : v;
+                                long idx = done + k;
+                                int b = (int)(idx * buckets / totalSamples);
+                                if (b < 0) { b = 0; }
+                                if (b >= buckets) { b = buckets - 1; }
+                                float f = a / 32768f;
+                                if (f > peaks[b]) { peaks[b] = f; }
+                            }
+                            done += frames;
+
+                            if (onProgress != null && sw.ElapsedMilliseconds - lastPost >= 150)
+                            {
+                                lastPost = sw.ElapsedMilliseconds;
+                                double frac = done / (double)totalSamples;
+                                if (frac > 1) { frac = 1; }
+                                onProgress(duration, (float[])peaks.Clone(), frac);
                             }
                         }
+
+                        token.ThrowIfCancellationRequested();
+                        if (!p.WaitForExit(10000))
+                        {
+                            if (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+                            ProcessRunner.KillTree(p);
+                            try { p.WaitForExit(3000); } catch (Exception) { }
+                            throw new InvalidOperationException("解码超时（ffmpeg 未在预期时间内结束）。");
+                        }
+                        // 无参 WaitForExit 确保异步 stderr 回调全部结束，避免并发读取 StringBuilder
+                        p.WaitForExit();
+                        token.ThrowIfCancellationRequested();
+                        int code = p.ExitCode;
+                        string note;
+                        lock (errLock) { note = errBuf.ToString().Trim(); }
+                        if (code != 0)
+                        {
+                            if (note.Length > 0) { EmitLog("ffmpeg: " + note); }
+                            throw new InvalidOperationException("解码失败（ffmpeg 退出码 " + code + "）。" +
+                                PreviewFailHint(note));
+                        }
+                        return peaks;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (InvalidOperationException) { throw; }
+                    catch (Exception ex)
+                    {
+                        if (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+                        throw new InvalidOperationException("解码失败：" + ex.Message);
+                    }
+                    finally
+                    {
+                        // 若中途异常/取消，确保进程不会留在后台
+                        try
+                        {
+                            if (!p.HasExited) { ProcessRunner.KillTreeAsync(p); }
+                        }
                         catch (Exception) { }
-                    }));
-                    errReader.IsBackground = true;
-                    errReader.Start();
-
-                    Stream input = p.StandardOutput.BaseStream;
-                    byte[] buf = new byte[1 << 16];
-                    long done = 0;
-                    long lastPost = -1000;
-                    Stopwatch sw = Stopwatch.StartNew();
-
-                    while (true)
-                    {
-                        if (_cancel) { break; }
-                        int got;
-                        try { got = input.Read(buf, 0, buf.Length); }
-                        catch (Exception) { break; }
-                        if (got <= 0) { break; }
-
-                        int frames = got / 2;
-                        for (int k = 0; k < frames; k++)
-                        {
-                            int v = (short)(buf[k * 2] | (buf[k * 2 + 1] << 8));
-                            int a = v < 0 ? -v : v;
-                            long idx = done + k;
-                            int b = (int)(idx * buckets / totalSamples);
-                            if (b < 0) { b = 0; }
-                            if (b >= buckets) { b = buckets - 1; }
-                            float f = a / 32768f;
-                            if (f > peaks[b]) { peaks[b] = f; }
-                        }
-                        done += frames;
-
-                        if (onProgress != null && sw.ElapsedMilliseconds - lastPost >= 150)
-                        {
-                            lastPost = sw.ElapsedMilliseconds;
-                            double frac = done / (double)totalSamples;
-                            if (frac > 1) { frac = 1; }
-                            onProgress(duration, (float[])peaks.Clone(), frac);
-                        }
                     }
-
-                    int code = 0;
-                    try { p.WaitForExit(10000); code = p.ExitCode; } catch (Exception) { }
-                    // 进程虽已退出，但读 stderr 的线程可能还在收尾。
-                    // StringBuilder 不是线程安全的，边 Append 边读会拿到截断/为空的报错文案，
-                    // 所以先等它一下再读。
-                    try { errReader.Join(500); } catch (Exception) { }
-                    if (_cancel) { throw new OperationCanceledException("用户已取消。"); }
-                    if (code != 0)
-                    {
-                        string note = errBuf.ToString().Trim();
-                        if (note.Length > 0) { EmitLog("ffmpeg: " + note); }
-                        throw new InvalidOperationException("解码失败（ffmpeg 退出码 " + code + "）。" +
-                            PreviewFailHint(note));
-                    }
-                    return peaks;
-                }
-                finally
-                {
-                    lock (_lock) { _proc = null; }
                 }
             }
         }
 
         // ============ 兼容旧版：一次性下载片段 ============
-        public ExtractionResult Run(ExtractionRequest req)
+        public ExtractionResult Run(ExtractionRequest req, CancellationToken token)
         {
-            Tools.Ensure();
-            _cancel = false;
-            if (!SourceInput.IsSafeUrl(req.Url))
+            token.ThrowIfCancellationRequested();
+            if (req == null) { throw new InvalidOperationException("缺少下载参数。"); }
+            if (!string.IsNullOrEmpty(req.Url))
             {
-                throw new InvalidOperationException(
-                    "网址无效：只接受以 http:// 或 https:// 开头、且不含引号或空白的网址。");
+                req.Url = SourceInput.NormalizeOrThrow(req.Url, EmitLog);
             }
-            string tempDir = Path.Combine(Path.GetTempPath(), "MediaAudioExtractor", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(tempDir);
-            try
+            token.ThrowIfCancellationRequested();
+            if (req.Duration > 0 && !Limits.IsValidClipDuration(req.Duration))
             {
+                throw new InvalidOperationException("选区为空或过短：时长不短于 0.05 秒。");
+            }
+            Tools.Ensure();
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(req.OutDir)) { req.OutDir = Environment.CurrentDirectory; }
+            Directory.CreateDirectory(req.OutDir);
+
+            using (Workspace ws = Workspace.CreateCli())
+            {
+                string tempDir = ws.Dir;
                 bool wantSection = req.Duration > 0 && !req.NoSection;
                 bool cutLater = req.Duration > 0 && req.NoSection;
                 string template = Path.Combine(tempDir, "media.%(ext)s");
@@ -480,8 +492,9 @@ namespace MediaAudioExtractor
                     EmitStatus("正在下载音频片段 " + Fmt.Num(req.Start) + "s ~ " +
                                Fmt.Num(req.Start + req.Duration) + "s …");
                     string section = "*" + Fmt.Num(req.Start) + "-" + Fmt.Num(req.Start + req.Duration);
-                    code = RunYtDlp(common + " --download-sections " + CmdLine.Quote(section) + " " + CmdLine.Quote(req.Url));
+                    code = RunYtDlp(common + " --download-sections " + CmdLine.Quote(section) + " " + CmdLine.Quote(req.Url), token);
                 }
+                token.ThrowIfCancellationRequested();
                 if (!wantSection || code != 0)
                 {
                     if (wantSection && code != 0)
@@ -490,10 +503,11 @@ namespace MediaAudioExtractor
                         cutLater = true;
                         DeleteFilesIn(tempDir);
                     }
+                    token.ThrowIfCancellationRequested();
                     EmitStatus("正在下载完整音频 …");
-                    code = RunYtDlp(common + " " + CmdLine.Quote(req.Url));
+                    code = RunYtDlp(common + " " + CmdLine.Quote(req.Url), token);
                 }
-                ThrowIfCancelled();
+                token.ThrowIfCancellationRequested();
                 if (code != 0)
                 {
                     throw new InvalidOperationException("下载失败（yt-dlp 退出码 " + code +
@@ -508,12 +522,10 @@ namespace MediaAudioExtractor
                 }
                 string title = ReadFirstLine(titleFile);
                 if (string.IsNullOrEmpty(title)) { title = Path.GetFileNameWithoutExtension(src); }
-                string baseName = Naming.SanitizeName(title);
-                if (baseName.Length == 0) { baseName = "audio"; }
 
                 string ext = Naming.NormalizeFormat(req.Format);
-                string finalPath = Naming.UniquePath(Path.Combine(req.OutDir,
-                                    baseName + Naming.BuildSuffix(req.Start, req.Duration) + "." + ext));
+                string fileName = Naming.ExportFileName(title, Naming.BuildSuffix(req.Start, req.Duration), ext, 120, "audio");
+                string finalPath = Naming.UniquePath(Path.Combine(req.OutDir, fileName));
                 string tmpOut = Path.Combine(tempDir, "output." + ext);
 
                 EmitStatus("正在生成 " + ext.ToUpperInvariant() + " 文件 …");
@@ -521,19 +533,32 @@ namespace MediaAudioExtractor
                 double? ss = cutLater ? (double?)req.Start : null;
                 double? t = cutLater ? (double?)req.Duration : null;
                 string note;
-                int fc = RunFfmpeg(FfmpegArgs.Build(src, tmpOut, ext, ss, t), out note);
-                ThrowIfCancelled();
-                if (fc != 0) { throw new InvalidOperationException("音频转码失败（ffmpeg 退出码 " + fc + "）。"); }
+                int fc = RunFfmpeg(FfmpegArgs.Build(src, tmpOut, ext, ss, t), token, out note);
+                token.ThrowIfCancellationRequested();
+                if (fc != 0)
+                {
+                    throw new InvalidOperationException("音频转码失败（ffmpeg 退出码 " + fc + "）。" +
+                        (note.Length > 0 ? " " + note : ""));
+                }
+                if (!File.Exists(tmpOut))
+                {
+                    throw new InvalidOperationException("音频转码失败：没有生成输出文件。");
+                }
 
-                File.Copy(tmpOut, finalPath, false);
-                double dur = ProbeDuration(finalPath);
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    File.Copy(tmpOut, finalPath, false);
+                }
+                catch (Exception)
+                {
+                    try { if (File.Exists(finalPath)) { File.Delete(finalPath); } } catch (Exception) { }
+                    throw;
+                }
+                double dur = ProbeDuration(finalPath, token);
                 EmitProgress(100);
                 EmitLog("已保存：" + finalPath);
                 return new ExtractionResult { FilePath = finalPath, Duration = dur };
-            }
-            finally
-            {
-                try { Directory.Delete(tempDir, true); } catch (Exception) { }
             }
         }
 
@@ -543,13 +568,19 @@ namespace MediaAudioExtractor
         {
             try
             {
-                foreach (string f in Directory.GetFiles(dir)) { try { File.Delete(f); } catch (Exception) { } }
+                foreach (string f in Directory.GetFiles(dir))
+                {
+                    string n = Path.GetFileName(f);
+                    if (string.Equals(n, ".lock", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    try { File.Delete(f); } catch (Exception) { }
+                }
             }
             catch (Exception) { }
         }
 
-        private static string PickMediaFile(string dir)
+        internal static string PickMediaFile(string dir)
         {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) { return null; }
             string[] exts = { ".m4a", ".mp4", ".aac", ".webm", ".opus", ".mp3", ".ogg", ".mka", ".wav", ".flac", ".mkv" };
             string best = null;
             long bestLen = -1;
@@ -558,9 +589,12 @@ namespace MediaAudioExtractor
             {
                 foreach (string f in files)
                 {
-                    // 跳过本程序自己的波形缓存（preview-<时间戳>.wav）：
-                    // 工作目录清理失败时它会残留，否则可能被当成"刚下载到的音频"
-                    if (Path.GetFileName(f).StartsWith("preview-", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    string fn = Path.GetFileName(f);
+                    // 跳过本程序自己的缓存/临时文件，避免清理失败时被误选成本次下载结果
+                    if (fn.StartsWith("preview-", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    if (fn.StartsWith("export-", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    if (fn.StartsWith("output.", StringComparison.OrdinalIgnoreCase)) { continue; }
+                    if (string.Equals(fn, ".lock", StringComparison.OrdinalIgnoreCase)) { continue; }
                     string e = Path.GetExtension(f).ToLowerInvariant();
                     if (pass == 0)
                     {
@@ -569,12 +603,17 @@ namespace MediaAudioExtractor
                         if (!ok) { continue; }
                     }
                     else if (e == ".part" || e == ".ytdl" || e == ".txt" || e == ".json" ||
-                             e == ".description" || e == ".temp" || e == "")
+                             e == ".description" || e == ".temp" || e == ".tmp" || e == ".lock" || e == "" ||
+                             e == ".srt" || e == ".vtt" || e == ".ass" || e == ".lrc" ||
+                             e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
+                             fn.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
+                             fn.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
                     long len = new FileInfo(f).Length;
-                    if (len > bestLen) { bestLen = len; best = f; }                }
+                    if (len > bestLen) { bestLen = len; best = f; }
+                }
                 if (best != null) { return best; }
             }
             return best;
@@ -609,34 +648,33 @@ namespace MediaAudioExtractor
             catch (Exception) { }
             return null;
         }
-        /// <summary>下载入口用：整理网址并在日志里说明改了什么（没改就原样返回）。</summary>
-        private string ApplyUrlFix(string url)
+
+        private int RunYtDlp(string args, CancellationToken token)
         {
-            string n = SourceInput.NormalizeMediaUrl(url);
-            if (!string.IsNullOrEmpty(n) && n != url)
-            {
-                EmitLog("已自动整理网址：" + url + "  →  " + n);
-                return n;
-            }
-            return url;
-        }
-        private int RunYtDlp(string args)
-        {
-            return RunProcess(Tools.YtDlpPath, args, OnYtDlpLine);
+            return ProcessRunner.Run(Tools.YtDlpPath, args, token, OnYtDlpLine, OnYtDlpLine);
         }
 
-        private int RunFfmpeg(string args, out string note)
+        private int RunFfmpeg(string args, CancellationToken token, out string note)
         {
             StringBuilder sb = new StringBuilder();
-            _ffmpegNote = sb;
-            int code = RunProcess(Tools.FfmpegPath, args, OnFfmpegLine);
-            note = sb.ToString().Trim();
+            Action<string> onLine = delegate(string line)
+            {
+                if (string.IsNullOrEmpty(line)) { return; }
+                lock (sb)
+                {
+                    if (sb.Length < 2000) { sb.AppendLine(line); }
+                }
+                EmitLog("[ffmpeg] " + line);
+            };
+            int code = ProcessRunner.Run(Tools.FfmpegPath, args, token, onLine, onLine);
+            lock (sb) { note = sb.ToString().Trim(); }
             return code;
         }
 
-        public int RunFfmpegPublic(string args, out string note) { return RunFfmpeg(args, out note); }
-
-        private StringBuilder _ffmpegNote;
+        public int RunFfmpegPublic(string args, out string note, CancellationToken token = default(CancellationToken))
+        {
+            return RunFfmpeg(args, token, out note);
+        }
 
         private void OnYtDlpLine(string line)
         {
@@ -663,86 +701,46 @@ namespace MediaAudioExtractor
             if (keep) { EmitLog(line); }
         }
 
-        private void OnFfmpegLine(string line)
-        {
-            if (line.Trim().Length == 0) { return; }
-            if (_ffmpegNote != null && _ffmpegNote.Length < 2000) { _ffmpegNote.AppendLine(line); }
-            EmitLog("[ffmpeg] " + line);
-        }
-
-        private int RunProcess(string exe, string args, Action<string> onLine)
-        {
-            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-            psi.StandardErrorEncoding = Encoding.UTF8;
-
-            using (Process p = new Process())
-            {
-                p.StartInfo = psi;
-                DataReceivedEventHandler handler = delegate(object s, DataReceivedEventArgs e)
-                {
-                    if (e.Data != null && onLine != null) { onLine(e.Data); }
-                };
-                p.OutputDataReceived += handler;
-                p.ErrorDataReceived += handler;
-                lock (_lock) { _proc = p; }
-                try
-                {
-                    p.Start();
-                    p.BeginOutputReadLine();
-                    p.BeginErrorReadLine();
-                    p.WaitForExit();
-                    return p.ExitCode;
-                }
-                catch (Exception ex)
-                {
-                    EmitLog("调用 " + Path.GetFileName(exe) + " 失败：" + ex.Message);
-                    return -1;
-                }
-                finally
-                {
-                    lock (_lock) { _proc = null; }
-                }
-            }
-        }
-
-        private void ThrowIfCancelled()
-        {
-            if (_cancel) { throw new OperationCanceledException("用户已取消。"); }
-        }
-
         private void EmitLog(string s) { Action<string> h = Log; if (h != null) { h(s); } }
         private void EmitStatus(string s) { Action<string> h = Status; if (h != null) { h(s); } }
         private void EmitProgress(int p) { Action<int> h = Progress; if (h != null) { h(p); } }
 
-        public static double ProbeDuration(string path)
+        internal static double ProbeDuration(string path)
         {
+            return ProbeDuration(path, CancellationToken.None);
+        }
+
+        internal static double ProbeDuration(string path, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo(Tools.FfmpegPath, "-hide_banner -i " + CmdLine.Quote(path));
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardError = true;
-                psi.RedirectStandardOutput = true;
-                psi.StandardErrorEncoding = Encoding.UTF8;
-                using (Process p = Process.Start(psi))
+                StringBuilder err = new StringBuilder();
+                object gate = new object();
+                Action<string> onLine = delegate(string line)
                 {
-                    string err = p.StandardError.ReadToEnd();
-                    p.WaitForExit();
-                    Match m = Regex.Match(err, @"Duration:\s*(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)");
-                    if (m.Success)
+                    if (line == null) { return; }
+                    lock (gate)
                     {
-                        double h = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-                        double mi = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-                        double se = double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
-                        return h * 3600 + mi * 60 + se;
+                        if (err.Length < 8000) { err.AppendLine(line); }
                     }
+                };
+                // 用统一 ProcessRunner：可取消、带 15 秒超时、持续读走 stdout/stderr
+                ProcessRunner.Run(Tools.FfmpegPath, "-hide_banner -i " + CmdLine.Quote(path),
+                                  token, null, onLine, 15000);
+                token.ThrowIfCancellationRequested();
+                string text;
+                lock (gate) { text = err.ToString(); }
+                Match m = Regex.Match(text, @"Duration:\s*(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)");
+                if (m.Success)
+                {
+                    double h = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                    double mi = double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                    double se = double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+                    return h * 3600 + mi * 60 + se;
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception) { }
             return 0;
         }

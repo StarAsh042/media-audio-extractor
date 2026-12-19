@@ -55,14 +55,21 @@ namespace MediaAudioExtractor
         private readonly System.Windows.Forms.Timer _ticker = new System.Windows.Forms.Timer();
 
         private AudioSession _session;
-        private string _workDir;
+        private Workspace _sessionWs;
         private float[] _fullPeaks;
         private int _peakReloadCount;      // 自检用：包络重算（读盘）次数
         private volatile bool _busy;
-        private volatile bool _cancel;
+        private volatile bool _toolsReady;
+        private bool _playerReady;
+        private CancellationTokenSource _jobCts;
+        private string _jobKind;           // "down" / "video" / "export"
         private bool _syncing;
         private bool _nameDirty;
         private string _lastFile;
+        private string _lastFileDir;
+        private bool _closing;
+        private readonly object _postLock = new object();
+        private readonly Queue<Action> _postQueue = new Queue<Action>();
 
         public MainForm()
         {
@@ -89,8 +96,8 @@ namespace MediaAudioExtractor
                 }
             };
 
-            // 输入是本地文件还是网址，决定按钮文案与「音质」是否可用
-            _txtUrl.TextChanged += delegate(object s, EventArgs e) { UpdateSourceMode(); };
+            // 输入是本地文件还是网址，决定按钮文案、音质与「下载视频」是否可用
+            _txtUrl.TextChanged += delegate(object s, EventArgs e) { RefreshUiState(); };
 
             string def = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
             if (string.IsNullOrEmpty(def) || !Directory.Exists(def))
@@ -104,7 +111,18 @@ namespace MediaAudioExtractor
 
             ApplyTheme(Theme.Current());
             SetBusy(false);
-            UpdateUiState();
+            ResetWaveUi();
+            RefreshUiState();
+        }
+
+        private bool _shownOnce;
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (_shownOnce) { return; }
+            _shownOnce = true;
+            // 组件准备改在窗体显示后启动，避免构造函数阶段就占用线程池/触发早期回调
             _lblDownStatus.Text = "正在准备内置组件（首次运行需解压约 100 MB）…";
             ThreadPool.QueueUserWorkItem(delegate { PrepareTools(); });
         }
@@ -362,12 +380,12 @@ namespace MediaAudioExtractor
             try
             {
                 Tools.Ensure();
-                _toolsReady = true;
                 Post(delegate
                 {
+                    _toolsReady = true;
                     _lblDownStatus.Text = "组件就绪";
                     AppendLog("内置组件已就绪：" + Tools.Dir);
-                    UpdateUiState();
+                    RefreshUiState();
                 });
             }
             catch (Exception ex)
@@ -376,6 +394,7 @@ namespace MediaAudioExtractor
                 {
                     _lblDownStatus.Text = "组件准备失败";
                     AppendLog("组件准备失败：" + ex.Message);
+                    RefreshUiState();
                     if (!Silent)
                     {
                         MessageBox.Show(this, "内置组件解压失败：\n" + ex.Message, "错误",
@@ -385,18 +404,56 @@ namespace MediaAudioExtractor
             }
         }
 
-        private string WorkDir
+        /// <summary>关闭并清理当前会话（播放器、会话工作目录、波形显示）。</summary>
+        private void CloseSession()
         {
-            get
+            StopPlayback();
+            try { _player.Close(); } catch (Exception) { }
+            _playerReady = false;
+            _session = null;
+            _fullPeaks = null;
+            if (_sessionWs != null)
             {
-                if (_workDir == null)
-                {
-                    _workDir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "MediaAudioExtractor", "work");
-                }
-                return _workDir;
+                Workspace old = _sessionWs;
+                _sessionWs = null;
+                try { old.Dispose(); } catch (Exception) { }
             }
+            ResetWaveUi();
+        }
+
+        /// <summary>任务开始时复位波形位置、选区、数值框与导出状态，避免失败后残留旧值。</summary>
+        private void ResetWaveUi()
+        {
+            _wave.HasAudio = false;
+            _wave.Peaks = null;
+            _wave.DecodedFraction = 1;
+            _wave.Duration = 0;
+            _wave.ViewStart = 0;
+            _wave.ViewEnd = 1;
+            _wave.PeakStart = 0;
+            _wave.PeakEnd = 1;
+            _wave.SelStart = 0;
+            _wave.SelEnd = 0;
+            _wave.Position = 0;
+            _syncing = true;
+            try
+            {
+                _numStart.Maximum = 100000;
+                _numEnd.Maximum = 100000;
+                if (_numStart.Value != 0) { _numStart.Value = 0; }
+                if (_numEnd.Value != 0) { _numEnd.Value = 0; }
+            }
+            catch (Exception) { }
+            finally { _syncing = false; }
+            _nameDirty = false;
+            _settingName = true;
+            try { _txtName.Text = ""; } catch (Exception) { }
+            _settingName = false;
+            _lblSelLen.Text = "选区时长：0.0 秒";
+            _lblExportStatus.Text = "尚未载入音频。";
+            _lblTime.Text = "00:00.0 / 00:00.0";
+            UpdateTransportUi();
+            _wave.Invalidate();
         }
 
         // ---------------- 其它界面事件 ----------------
@@ -417,9 +474,9 @@ namespace MediaAudioExtractor
                 if (Clipboard.ContainsText())
                 {
                     string t = Clipboard.GetText();
-                    Match m = Regex.Match(t, @"https?://[^\s]+");
-                    // 没有链接就按本地路径处理（「复制为路径」会带引号，交给 ResolveLocalFile 去引号）
-                    _txtUrl.Text = m.Success ? m.Value : t.Trim().Trim('"').Trim();
+                    // 复用 SourceInput 的网址提取/尾部标点剪裁规则（不再维护第二份正则）
+                    string url = SourceInput.ExtractUrl(t);
+                    _txtUrl.Text = url != null ? url : SourceInput.TrimPathQuotes(t);
                 }
             }
             catch (Exception) { }
@@ -438,23 +495,41 @@ namespace MediaAudioExtractor
 
         private void OnOpenFolder(object sender, EventArgs e)
         {
-            string path = _lastFile;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            try
             {
-                path = _txtOut.Text;
-                if (!Directory.Exists(path)) { return; }
-                Process.Start("explorer.exe", "\"" + path + "\"");
-                return;
+                string outDir = _txtOut.Text.Trim();
+                string fullOut = outDir;
+                try { if (outDir.Length > 0) { fullOut = Path.GetFullPath(outDir); } } catch (Exception) { }
+                bool sameDir = false;
+                if (!string.IsNullOrEmpty(_lastFileDir))
+                {
+                    string fullLast = _lastFileDir;
+                    try { fullLast = Path.GetFullPath(_lastFileDir); } catch (Exception) { }
+                    sameDir = string.Equals(fullLast, fullOut, StringComparison.OrdinalIgnoreCase);
+                }
+                // 保存位置变化后不再沿用旧目录里的 _lastFile，而是打开当前目录
+                if (sameDir && !string.IsNullOrEmpty(_lastFile) && File.Exists(_lastFile))
+                {
+                    Process.Start("explorer.exe", "/select,\"" + _lastFile + "\"");
+                    return;
+                }
+                if (outDir.Length > 0 && Directory.Exists(outDir))
+                {
+                    Process.Start("explorer.exe", "\"" + outDir + "\"");
+                }
             }
-            Process.Start("explorer.exe", "/select,\"" + path + "\"");
+            catch (Exception) { }
         }
 
         private void OnCancel(object sender, EventArgs e)
         {
-            _cancel = true;
-            _lblDownStatus.Text = "正在取消 …";
-            Extractor ex = _cancelEngine;
-            if (ex != null) { ex.Cancel(); }
+            CancellationTokenSource cts = _jobCts;
+            if (cts == null) { return; }
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { return; }
+            catch (Exception) { }
+            if (_jobKind == "export") { _lblExportStatus.Text = "正在取消 …"; }
+            else { _lblDownStatus.Text = "正在取消 …"; }
         }
 
         /// <summary>当前输入是否为本地文件。</summary>
@@ -463,24 +538,17 @@ namespace MediaAudioExtractor
             return SourceInput.ResolveLocalFile(_txtUrl.Text) != null;
         }
 
-        /// <summary>
-        /// 输入是本地文件时：按钮改为「载入本地文件」，并停用「音质」（对本地文件无意义）。
-        /// </summary>
-        private void UpdateSourceMode()
-        {
-            bool local = InputIsLocal();
-            string want = local ? "① 载入本地文件" : "① 下载完整音频";
-            if (_btnDownload.Text != want) { _btnDownload.Text = want; }
-            if (!_busy) { _cmbQuality.Enabled = !local; }
-        }
-
-        private void UpdateUiState()
+        /// <summary>统一的界面状态刷新：按钮文案、音质/下载视频可用性、所有控件启用状态。</summary>
+        private void RefreshUiState()
         {
             bool has = _session != null && _wave.HasAudio;
             bool idle = !_busy;
             bool tools = _toolsReady;
             bool play = has && _playerReady;
             bool local = InputIsLocal();
+
+            string want = local ? "① 载入本地文件" : "① 下载完整音频";
+            if (_btnDownload.Text != want) { _btnDownload.Text = want; }
 
             _txtUrl.Enabled = idle;
             _txtOut.Enabled = idle;
@@ -506,9 +574,6 @@ namespace MediaAudioExtractor
             _btnExport.Enabled = has && idle;
         }
 
-        private volatile bool _toolsReady;
-        private bool _playerReady;
-
         private void SetProgress(FlatProgress bar, int pct)
         {
             if (pct < 0)
@@ -525,19 +590,32 @@ namespace MediaAudioExtractor
             _busy = busy;
         }
 
+        private void CancelActiveJob()
+        {
+            CancellationTokenSource cts = _jobCts;
+            if (cts == null) { return; }
+            try { cts.Cancel(); } catch (Exception) { }
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (_busy && !Silent)
+            if (_busy && !Silent && !_closing)
             {
                 DialogResult r = MessageBox.Show(this, "任务正在进行，确定要取消并退出吗？",
                                                  "确认退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r != DialogResult.Yes) { e.Cancel = true; return; }
-                _cancel = true;
-                Extractor ex = _cancelEngine;
-                if (ex != null) { ex.Cancel(); }
             }
+            _closing = true;
+            CancelActiveJob();
             _ticker.Stop();
             try { _player.Close(); } catch (Exception) { }
+            if (_sessionWs != null)
+            {
+                Workspace old = _sessionWs;
+                _sessionWs = null;
+                try { old.Dispose(); } catch (Exception) { }
+            }
+            lock (_postLock) { _postQueue.Clear(); }
             base.OnFormClosing(e);
         }
 
@@ -596,6 +674,19 @@ namespace MediaAudioExtractor
         {
             base.OnHandleCreated(e);
             ApplyTitleBarTheme();
+            FlushPostQueue();
+        }
+
+        private void FlushPostQueue()
+        {
+            List<Action> pending;
+            lock (_postLock)
+            {
+                if (_postQueue.Count == 0) { return; }
+                pending = new List<Action>(_postQueue);
+                _postQueue.Clear();
+            }
+            for (int i = 0; i < pending.Count; i++) { Post(pending[i]); }
         }
 
         protected override void WndProc(ref Message m)
@@ -615,18 +706,51 @@ namespace MediaAudioExtractor
         }
 
         // ---------------- 日志与线程调度 ----------------
-        private void Post(Action a)
+        /// <summary>
+        /// 线程安全地把回调排到 UI 线程：
+        /// 句柄已创建 → BeginInvoke；句柄未创建 → 入队等待 OnHandleCreated flush；
+        /// 正在关闭/已释放 → 丢弃（返回 false，调用方可据此清理资源）。
+        /// 绝不在 BeginInvoke 失败时直接在当前线程（可能是后台线程）执行。
+        /// </summary>
+        private bool Post(Action a)
         {
-            if (IsDisposed) { return; }
-            try { BeginInvoke(a); }
-            catch (InvalidOperationException) { try { a(); } catch (Exception) { } }
+            if (a == null) { return false; }
+            lock (_postLock)
+            {
+                if (_closing || IsDisposed || Disposing) { return false; }
+                if (!IsHandleCreated)
+                {
+                    _postQueue.Enqueue(a);
+                    return true;
+                }
+            }
+            try
+            {
+                BeginInvoke(a);
+                return true;
+            }
+            catch (ObjectDisposedException) { return false; }
+            catch (InvalidOperationException)
+            {
+                lock (_postLock)
+                {
+                    if (_closing || IsDisposed || Disposing) { return false; }
+                    _postQueue.Enqueue(a);
+                    return true;
+                }
+            }
         }
 
         private void LogLine(string s) { Post(delegate { AppendLog(s); }); }
 
         private void AppendLog(string s)
         {
-            if (_txtLog.IsDisposed) { return; }
+            if (_closing || IsDisposed || Disposing || _txtLog.IsDisposed) { return; }
+            if (InvokeRequired)
+            {
+                Post(delegate { AppendLog(s); });
+                return;
+            }
             _txtLog.AppendText(s + "\r\n");
             string[] lines = _txtLog.Lines;
             if (lines.Length > 400)

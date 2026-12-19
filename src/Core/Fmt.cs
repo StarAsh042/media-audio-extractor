@@ -32,10 +32,14 @@ namespace MediaAudioExtractor
         public static string Clock(double seconds)
         {
             if (seconds < 0) { seconds = 0; }
-            int total = (int)seconds;
-            int m = total / 60;
-            int s = total % 60;
-            return m.ToString("00") + ":" + s.ToString("00") + "." + ((int)((seconds - total) * 10)).ToString("0");
+            // 先整体取整到十分之一秒，再拆分分钟/秒/十分位。
+            // 旧实现用 (int) 截断整数秒、再单独截断小数位，2.3 会显示成 00:02.2。
+            long tenths = (long)Math.Round(seconds * 10.0, MidpointRounding.AwayFromZero);
+            if (tenths < 0) { tenths = 0; }
+            long total = tenths / 10;
+            long m = total / 60;
+            long s = total % 60;
+            return m.ToString("00") + ":" + s.ToString("00") + "." + (tenths % 10).ToString("0");
         }
 
         public static string Len(double seconds)

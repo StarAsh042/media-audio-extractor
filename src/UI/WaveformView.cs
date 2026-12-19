@@ -131,7 +131,7 @@ namespace MediaAudioExtractor
         {
             if (Duration <= 0) { return; }
             double len = SelEnd - SelStart;
-            if (len <= 0.05) { len = 0.05; }
+            if (len <= Limits.MinClipSeconds) { len = Limits.MinClipSeconds; }
             double margin = Math.Max(1.0, len * 0.35);
             double a = SelStart - margin;
             double b = SelEnd + margin;
@@ -220,12 +220,12 @@ namespace MediaAudioExtractor
                 double t = TimeAt(e.X);
                 if (_drag == Drag.Start)
                 {
-                    SelStart = Math.Min(t, SelEnd - 0.05);
+                    SelStart = Math.Min(t, SelEnd - Limits.MinClipSeconds);
                     if (SelStart < 0) { SelStart = 0; }
                 }
                 else if (_drag == Drag.End)
                 {
-                    SelEnd = Math.Max(t, SelStart + 0.05);
+                    SelEnd = Math.Max(t, SelStart + Limits.MinClipSeconds);
                     if (SelEnd > Duration) { SelEnd = Duration; }
                 }
                 else if (_drag == Drag.Body)

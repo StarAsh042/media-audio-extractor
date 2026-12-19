@@ -1,112 +1,128 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
     internal sealed partial class MainForm
     {
-        // ---------------- 第 1 步：下载完整音频 ----------------
+        private string SelectedQuality()
+        {
+            if (_cmbQuality.SelectedIndex == 1) { return "std"; }
+            if (_cmbQuality.SelectedIndex == 2) { return "low"; }
+            return "best";
+        }
+
+        private void ShowInputError(string title, string message)
+        {
+            AppendLog("✘ " + message);
+            if (!Silent)
+            {
+                MessageBox.Show(this, message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private bool PrepareOutDir(out string outDir)
+        {
+            outDir = _txtOut.Text.Trim();
+            if (outDir.Length == 0)
+            {
+                ShowInputError("提示", "请选择保存位置。");
+                return false;
+            }
+            try
+            {
+                Directory.CreateDirectory(outDir);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _lblDownStatus.Text = "无法使用该保存位置";
+                ShowInputError("提示", "无法使用该保存位置：\n" + ex.Message);
+                return false;
+            }
+        }
+
+        private void BeginJob(CancellationTokenSource cts, string kind)
+        {
+            _jobCts = cts;
+            _jobKind = kind;
+            _busy = true;
+            _barDown.Marquee = false;
+            _barDown.Value = 0;
+            RefreshUiState();
+        }
+
+        private void FinishJob(CancellationTokenSource cts)
+        {
+            if (cts == null) { return; }
+            if (ReferenceEquals(_jobCts, cts))
+            {
+                _jobCts = null;
+                _jobKind = null;
+            }
+            try { cts.Dispose(); } catch (Exception) { }
+        }
+
+        // ---------------- 第 1 步：下载完整音频 / 载入本地文件 ----------------
         private void OnDownload(object sender, EventArgs e)
         {
             if (_busy) { return; }
 
             // 输入可以是网址，也可以是本地音频/视频文件（拖拽、粘贴进来的路径同样走这里）
+            // 统一交给 SourceInput.Resolve：先拦 UNC，再判断本地文件，最后按分享文案整理网址
             string raw = _txtUrl.Text.Trim();
-            // UNC 路径要在这里就拦住：ResolveLocalFile 内部的 File.Exists 本身
-            // 就会向对方主机发起 SMB 连接（可能泄露 NTLM 凭据）
-            if (SourceInput.IsUncPath(raw))
+            ResolvedSource rs = SourceInput.Resolve(raw);
+            if (rs.Error != null)
             {
-                AppendLog("✘ 已拒绝网络路径（\\\\ 开头）：载入它会向该地址发起 SMB 连接并可能泄露本机凭据。");
-                if (!Silent)
-                {
-                    MessageBox.Show(this,
-                        "不支持网络路径（\\\\ 开头）。\n" +
-                        "载入它会向该地址发起 SMB 连接并可能泄露本机凭据；\n" +
-                        "请先把文件复制到本地磁盘再载入。",
-                        "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                ShowInputError("提示", rs.Error);
                 return;
             }
-            string localPath = SourceInput.ResolveLocalFile(raw);
-            string url = null;
-            if (localPath == null)
+            string outDir;
+            if (!PrepareOutDir(out outDir)) { return; }
+
+            string quality = SelectedQuality();
+            bool local = rs.IsLocal;
+
+            Workspace ws;
+            try
             {
-                // 分享文案里常夹着中文、或只给 BV 号 / b23.tv 短链：先整理成标准网址
-                string n = SourceInput.NormalizeMediaUrl(raw);
-                if (n != null && SourceInput.IsSafeUrl(n)) { url = n; }
+                ws = Workspace.CreateSession();
             }
-            if (localPath == null && url == null)
-            {
-                if (!Silent)
-                {
-                    MessageBox.Show(this,
-                        "请输入视频网址（以 http:// 或 https:// 开头），\n或选择一个本地音频、视频文件。",
-                        "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-                return;
-            }
-            string outDir = _txtOut.Text.Trim();
-            if (outDir.Length == 0)
-            {
-                if (!Silent) { MessageBox.Show(this, "请选择保存位置。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                return;
-            }
-            try { Directory.CreateDirectory(outDir); }
             catch (Exception ex)
             {
-                _lblDownStatus.Text = "无法使用该保存位置";
-                if (!Silent)
-                {
-                    MessageBox.Show(this, "无法使用该保存位置：\n" + ex.Message, "提示",
-                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                ShowInputError("错误", "无法创建临时工作目录：\n" + ex.Message);
                 return;
             }
 
-            string quality = "best";
-            if (_cmbQuality.SelectedIndex == 1) { quality = "std"; }
-            else if (_cmbQuality.SelectedIndex == 2) { quality = "low"; }
+            // 换新会话：关闭旧播放器、释放旧会话工作目录；任务开始时复位波形/选区/导出状态
+            CloseSession();
+            _lastFile = null;
+            _lastFileDir = null;
 
-            // 必须真正 Close 而不能只 Stop：MCI 打开 preview.wav 后会一直持有该文件句柄，
-            // 不释放的话下一次载入时 ffmpeg 无法覆盖它（Permission denied → 退出码 -13）。
-            StopPlayback();
-            try { _player.Close(); } catch (Exception) { }
-            _session = null;
-            _playerReady = false;
-            _wave.HasAudio = false;
-            _wave.Peaks = null;
-            _wave.Invalidate();
-            _cancel = false;
-            _busy = true;
-            _barDown.Marquee = false;
-            _barDown.Value = 0;
-            UpdateUiState();
-            AppendLog(localPath != null ? "=== 载入本地文件 ===" : "=== 开始下载完整音频 ===");
-            if (localPath != null)
+            CancellationTokenSource cts = new CancellationTokenSource();
+            BeginJob(cts, "down");
+            _lblDownStatus.Text = local ? "准备载入本地文件 …" : "准备下载完整音频 …";
+            AppendLog(local ? "=== 载入本地文件 ===" : "=== 开始下载完整音频 ===");
+            if (local)
             {
-                AppendLog("文件：" + localPath);
+                AppendLog("文件：" + rs.LocalPath);
                 AppendLog("保存位置（仅作第 3 步导出目录）：" + outDir);
             }
             else
             {
-                AppendLog("网址：" + url);
+                AppendLog("网址：" + rs.Url);
                 AppendLog("音质：" + _cmbQuality.Text + "    保存到：" + outDir);
             }
 
-            string[] p = new string[] { url, localPath, outDir, quality };
-            Thread t = new Thread(new ThreadStart(delegate { JobDownload(p[0], p[1], p[2], p[3]); }));
+            // 网址把原始文本交给引擎，由引擎内部统一整理并记录「已自动整理网址」日志
+            string input = local ? rs.LocalPath : raw;
+            string localPath = local ? rs.LocalPath : null;
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                JobDownload(input, localPath, outDir, quality, ws, cts);
+            }));
             t.IsBackground = true;
             t.Start();
         }
@@ -118,178 +134,173 @@ namespace MediaAudioExtractor
 
             // 下载视频只接受网址：本地文件本来就在硬盘上，走「下载完整音频」载入即可
             string raw = _txtUrl.Text.Trim();
-            // UNC 路径要在这里就拦住：File.Exists 本身就会向对方主机发起 SMB 连接
-            if (SourceInput.IsUncPath(raw))
+            ResolvedSource rs = SourceInput.Resolve(raw);
+            if (rs.Error != null)
             {
-                AppendLog("✘ 已拒绝网络路径（\\\\ 开头）：载入它会向该地址发起 SMB 连接并可能泄露本机凭据。");
-                if (!Silent)
-                {
-                    MessageBox.Show(this,
-                        "不支持网络路径（\\\\ 开头）。\n" +
-                        "载入它会向该地址发起 SMB 连接并可能泄露本机凭据；\n" +
-                        "请先把文件复制到本地磁盘再载入。",
-                        "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                ShowInputError("提示", rs.Error);
                 return;
             }
-            // 分享文案里常夹着中文、或只给 BV 号 / b23.tv 短链：先整理成标准网址
-            string url = SourceInput.NormalizeMediaUrl(raw);
-            if (url == null)
+            if (rs.IsLocal)
             {
-                if (!Silent)
-                {
-                    MessageBox.Show(this,
-                        "请输入视频网址（以 http:// 或 https:// 开头，或 B 站 BV 号 / 分享文案）。\n" +
-                        "「下载视频」只支持网址；本地文件请用「① 下载完整音频」载入。",
-                        "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                ShowInputError("提示",
+                    "「下载视频」只支持网址；本地文件请用「① 载入本地文件」载入。");
                 return;
             }
-            string outDir = _txtOut.Text.Trim();
-            if (outDir.Length == 0)
-            {
-                if (!Silent) { MessageBox.Show(this, "请选择保存位置。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                return;
-            }
-            try { Directory.CreateDirectory(outDir); }
-            catch (Exception ex)
-            {
-                _lblDownStatus.Text = "无法使用该保存位置";
-                if (!Silent)
-                {
-                    MessageBox.Show(this, "无法使用该保存位置：\n" + ex.Message, "提示",
-                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-                return;
-            }
+            string outDir;
+            if (!PrepareOutDir(out outDir)) { return; }
+            string quality = SelectedQuality();
 
-            string quality = "best";
-            if (_cmbQuality.SelectedIndex == 1) { quality = "std"; }
-            else if (_cmbQuality.SelectedIndex == 2) { quality = "low"; }
-
-            // 不触碰 _session/_player/_wave：视频下载与试听互不干扰
-            _cancel = false;
-            _busy = true;
-            _barDown.Marquee = false;
-            _barDown.Value = 0;
-            UpdateUiState();
+            _lastFile = null;
+            _lastFileDir = null;
+            CancellationTokenSource cts = new CancellationTokenSource();
+            BeginJob(cts, "video");
+            _lblDownStatus.Text = "准备下载视频 …";
             AppendLog("=== 开始下载视频 ===");
-            AppendLog("网址：" + url);
+            AppendLog("网址：" + rs.Url);
             AppendLog("画质：" + _cmbQuality.Text + "    保存到：" + outDir);
 
-            string[] p = new string[] { url, outDir, quality };
-            Thread t = new Thread(new ThreadStart(delegate { JobDownloadVideo(p[0], p[1], p[2]); }));
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                JobDownloadVideo(raw, outDir, quality, cts);
+            }));
             t.IsBackground = true;
             t.Start();
         }
 
-        private void JobDownloadVideo(string url, string outDir, string quality)
+        private void JobDownloadVideo(string raw, string outDir, string quality, CancellationTokenSource cts)
         {
+            CancellationToken token = cts.Token;
             Extractor ex = new Extractor();
             ex.Log += delegate(string s) { LogLine(s); };
             ex.Status += delegate(string s) { Post(delegate { _lblDownStatus.Text = s; }); };
             ex.Progress += delegate(int v) { Post(delegate { SetProgress(_barDown, v); }); };
-            _cancelEngine = ex;
+
+            string path = null;
+            string errMsg = null;
             try
             {
-                string path = ex.DownloadVideo(url, outDir, quality, WorkDir);
-                Post(delegate
+                path = ex.DownloadVideo(raw, outDir, quality, token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception err) { errMsg = err.Message; }
+
+            bool cancelled = token.IsCancellationRequested || (path == null && errMsg == null);
+            bool posted = Post(delegate
+            {
+                if (_closing || IsDisposed)
                 {
-                    _busy = false;
-                    _barDown.Marquee = false;
+                    try { cts.Dispose(); } catch (Exception) { }
+                    return;
+                }
+                _busy = false;
+                FinishJob(cts);
+                _barDown.Marquee = false;
+                if (!cancelled && path != null)
+                {
                     _barDown.Value = 100;
                     _lblDownStatus.Text = "视频下载完成";
                     _lastFile = path;
+                    _lastFileDir = outDir;
                     AppendLog("✔ 视频已保存：" + path);
-                    UpdateUiState();
-                });
-            }
-            catch (Exception err)
-            {
-                bool cancelled = _cancel;
-                Post(delegate
+                }
+                else if (cancelled)
                 {
-                    _busy = false;
-                    _barDown.Marquee = false;
-                    UpdateUiState();
-                    if (cancelled)
+                    _lblDownStatus.Text = "已取消";
+                    AppendLog("视频下载已取消。");
+                }
+                else
+                {
+                    _lblDownStatus.Text = "视频下载失败";
+                    AppendLog("✘ 视频下载失败：" + errMsg);
+                    if (!Silent)
                     {
-                        _lblDownStatus.Text = "已取消";
-                        AppendLog("视频下载已取消。");
+                        MessageBox.Show(this, errMsg, "视频下载失败",
+                                        MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
-                    else
-                    {
-                        _lblDownStatus.Text = "视频下载失败";
-                        AppendLog("✘ 视频下载失败：" + err.Message);
-                        if (!Silent)
-                        {
-                            MessageBox.Show(this, err.Message, "视频下载失败",
-                                            MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                });
-            }
-            finally
+                }
+                RefreshUiState();
+            });
+            if (!posted)
             {
-                _cancelEngine = null;
+                try { cts.Dispose(); } catch (Exception) { }
             }
         }
 
-        private void JobDownload(string url, string localPath, string outDir, string quality)
+        private void JobDownload(string raw, string localPath, string outDir, string quality,
+                                 Workspace ws, CancellationTokenSource cts)
         {
+            CancellationToken token = cts.Token;
+            bool local = localPath != null;
             Extractor ex = new Extractor();
             ex.Log += delegate(string s) { LogLine(s); };
             ex.Status += delegate(string s) { Post(delegate { _lblDownStatus.Text = s; }); };
             ex.Progress += delegate(int v) { Post(delegate { SetProgress(_barDown, v); }); };
-            _cancelEngine = ex;
+
+            AudioSession session = null;
+            string errMsg = null;
             try
             {
-                bool local = localPath != null;
                 // 解码过程中回调：先把波形区摆好，再随进度增量补画
                 Action<double, float[], double> onProgress = delegate(double dur, float[] partial, double frac)
                 {
                     if (partial == null) { Post(delegate { BeginProgressiveWave(dur); }); }
                     else { Post(delegate { UpdatePartialPeaks(partial, frac); }); }
                 };
-                AudioSession s = local
-                    ? ex.LoadLocal(localPath, WorkDir, onProgress)
-                    : ex.DownloadWhole(url, outDir, quality, WorkDir, onProgress);
-                Post(delegate { FinishDownload(s, s.Peaks, local); });
+                session = local
+                    ? ex.LoadLocal(localPath, ws.Dir, token, onProgress)
+                    : ex.DownloadWhole(raw, outDir, quality, ws.Dir, token, onProgress);
             }
-            catch (Exception err)
+            catch (OperationCanceledException) { }
+            catch (Exception err) { errMsg = err.Message; }
+
+            bool cancelled = token.IsCancellationRequested || (session == null && errMsg == null);
+            bool posted = Post(delegate
             {
-                bool cancelled = _cancel;
-                Post(delegate
+                if (_closing || IsDisposed)
                 {
-                    _busy = false;
+                    if (session != null) { try { ws.Dispose(); } catch (Exception) { } }
+                    else { try { ws.Dispose(); } catch (Exception) { } }
+                    try { cts.Dispose(); } catch (Exception) { }
+                    return;
+                }
+                _busy = false;
+                FinishJob(cts);
+                if (session != null && !cancelled)
+                {
+                    // 工作目录所有权移交给当前会话，下次换会话/关闭窗体时清理
+                    if (_sessionWs != null) { try { _sessionWs.Dispose(); } catch (Exception) { } }
+                    _sessionWs = ws;
+                    FinishDownload(session, session.Peaks, local);
+                }
+                else
+                {
+                    try { ws.Dispose(); } catch (Exception) { }
                     _barDown.Marquee = false;
                     // BeginProgressiveWave 在解码开始时就把 HasAudio / Peaks 摆好了；
                     // 载入没成功就必须复位，否则界面会为「没载入成的文件」画出半截波形
-                    _wave.HasAudio = false;
-                    _wave.Peaks = null;
-                    _wave.DecodedFraction = 1;
-                    _wave.Invalidate();
-                    UpdateUiState();
+                    ResetWaveUi();
                     if (cancelled)
                     {
                         _lblDownStatus.Text = "已取消";
-                        AppendLog("下载已取消。");
+                        AppendLog(local ? "载入已取消。" : "下载已取消。");
                     }
                     else
                     {
-                        _lblDownStatus.Text = "下载失败";
-                        AppendLog("✘ 下载失败：" + err.Message);
+                        _lblDownStatus.Text = local ? "载入失败" : "下载失败";
+                        AppendLog("✘ " + (local ? "载入失败：" : "下载失败：") + errMsg);
                         if (!Silent)
                         {
-                            MessageBox.Show(this, err.Message, "下载失败",
+                            MessageBox.Show(this, errMsg, local ? "载入失败" : "下载失败",
                                             MessageBoxButtons.OK, MessageBoxIcon.Error);
                         }
                     }
-                });
-            }
-            finally
+                    RefreshUiState();
+                }
+            });
+            if (!posted)
             {
-                _cancelEngine = null;
+                try { ws.Dispose(); } catch (Exception) { }
+                try { cts.Dispose(); } catch (Exception) { }
             }
         }
 
@@ -300,7 +311,7 @@ namespace MediaAudioExtractor
         /// </summary>
         private void BeginProgressiveWave(double dur)
         {
-            if (dur <= 0.05) { return; }
+            if (!Limits.IsValidClipDuration(dur)) { return; }
             _wave.ResetView(dur);
             _wave.Peaks = new float[Extractor.PeakBuckets];
             _wave.DecodedFraction = 0;
@@ -362,7 +373,9 @@ namespace MediaAudioExtractor
             if (peaks == null || peaks.Length == 0)
             {
                 double sec;
-                peaks = PeakReader.ReadPeaksFromWav(s.PreviewWav, Extractor.PeakBuckets, out sec);
+                bool ok;
+                float[] loaded = PeakReader.ReadPeaksFromWav(s.PreviewWav, Extractor.PeakBuckets, out sec, out ok);
+                peaks = (ok && loaded != null) ? loaded : new float[Extractor.PeakBuckets];
             }
             _fullPeaks = peaks;
             _wave.Peaks = peaks;
@@ -395,8 +408,7 @@ namespace MediaAudioExtractor
             _lblExportStatus.Text = (local ? "本地文件时长 " : "源文件时长 ") + Fmt.Clock(s.Duration) +
                                     "，格式 " + s.FormatNote + "。拖动波形上的黄色操作杆选择要裁剪的片段。";
             AppendLog("✔ 试听文件就绪，可播放并拖动选区。");
-            _busy = false;
-            UpdateUiState();
+            RefreshUiState();
         }
     }
 }

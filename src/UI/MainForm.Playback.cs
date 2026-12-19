@@ -125,19 +125,40 @@ namespace MediaAudioExtractor
         private void OnSelectionNumbers(object sender, EventArgs e)
         {
             if (_syncing || !_wave.HasAudio) { return; }
+            double dur = Math.Max(0, _wave.Duration);
+            double maxVal = Math.Min(dur, (double)_numStart.Maximum);
+            if (maxVal < 0) { maxVal = 0; }
             double a = (double)_numStart.Value;
             double b = (double)_numEnd.Value;
-            if (a > b) { b = a + 0.1; }
-            double dur = _wave.Duration;
-            if (b > dur) { b = dur; }
+            if (double.IsNaN(a) || double.IsInfinity(a)) { a = 0; }
+            if (double.IsNaN(b) || double.IsInfinity(b)) { b = 0; }
+            a = Math.Round(a, 1);
+            b = Math.Round(b, 1);
             if (a < 0) { a = 0; }
-            if (a > b) { a = b; }
+            if (b < 0) { b = 0; }
+            if (a > maxVal) { a = maxVal; }
+            if (b > maxVal) { b = maxVal; }
+
+            if (a > b)
+            {
+                if (a >= maxVal - 0.0001) { b = maxVal; a = Math.Max(0, Math.Round(maxVal - 0.1, 1)); }
+                else { b = Math.Min(maxVal, Math.Round(a + 0.1, 1)); }
+            }
+            if (b - a < Limits.MinClipSeconds && maxVal >= Limits.MinClipSeconds)
+            {
+                if (a + 0.1 <= maxVal + 0.0001) { b = Math.Min(maxVal, Math.Round(a + 0.1, 1)); }
+                else { a = Math.Max(0, Math.Round(b - 0.1, 1)); }
+            }
+
             _syncing = true;
             SetNumValue(_numStart, a);
             SetNumValue(_numEnd, b);
             _syncing = false;
-            a = (double)_numStart.Value;
-            b = (double)_numEnd.Value;
+            // 数值框按一位小数取整后再钳位一次，保证选区永远落在 [0, 时长] 内且不越界/不倒置
+            a = Math.Min(maxVal, (double)_numStart.Value);
+            b = Math.Min(maxVal, (double)_numEnd.Value);
+            if (b < a) { b = a; }
+            if (b <= 0) { a = 0; b = 0; }
             _wave.SelStart = a;
             _wave.SelEnd = b;
             _wave.Invalidate();
@@ -148,7 +169,7 @@ namespace MediaAudioExtractor
         {
             if (!_wave.HasAudio) { return; }
             double p = _wave.Position;
-            if (p > _wave.SelEnd - 0.05) { p = Math.Max(0, _wave.SelEnd - 0.05); }
+            if (p > _wave.SelEnd - Limits.MinClipSeconds) { p = Math.Max(0, _wave.SelEnd - Limits.MinClipSeconds); }
             _wave.SelStart = p;
             _wave.Invalidate();
             OnWaveSelection(null, EventArgs.Empty);
@@ -158,7 +179,7 @@ namespace MediaAudioExtractor
         {
             if (!_wave.HasAudio) { return; }
             double p = _wave.Position;
-            if (p < _wave.SelStart + 0.05) { p = Math.Min(_wave.Duration, _wave.SelStart + 0.05); }
+            if (p < _wave.SelStart + Limits.MinClipSeconds) { p = Math.Min(_wave.Duration, _wave.SelStart + Limits.MinClipSeconds); }
             _wave.SelEnd = p;
             _wave.Invalidate();
             OnWaveSelection(null, EventArgs.Empty);
@@ -282,9 +303,19 @@ namespace MediaAudioExtractor
             if (buckets > 12000) { buckets = 12000; }
             double total;
             _peakReloadCount++;
-            _wave.Peaks = PeakReader.ReadPeaksRange(_session.PreviewWav, a, b, buckets, out total);
-            _wave.PeakStart = a;
-            _wave.PeakEnd = b;
+            bool ok;
+            float[] loaded = PeakReader.ReadPeaksRange(_session.PreviewWav, a, b, buckets, out total, out ok);
+            if (ok && loaded != null && loaded.Length > 0)
+            {
+                _wave.Peaks = loaded;
+                _wave.PeakStart = a;
+                _wave.PeakEnd = b;
+            }
+            else
+            {
+                // 读盘失败（文件缺失/损坏/被占用）时保留整段包络，不能用全 0 数组覆盖导致波形消失
+                if (_fullPeaks != null && _fullPeaks.Length > 0) { UseFullPeaks(dur); }
+            }
             _wave.Invalidate();
         }
 
@@ -303,17 +334,14 @@ namespace MediaAudioExtractor
         {
             if (_nameDirty) { return; }
             if (_session == null) { return; }
-            string suffix;
-            if (_wave.SelStart <= 0.001 && Math.Abs(_wave.SelEnd - _wave.Duration) < 0.05)
-            {
-                suffix = "_完整音频";
-            }
-            else
-            {
-                suffix = "_" + Fmt.Num(Math.Round(_wave.SelStart, 1)) + "s-" + Fmt.Num(Math.Round(_wave.SelEnd, 1)) + "s";
-            }
+            bool full = _wave.SelStart <= 0.001 && _wave.SelEnd >= _wave.Duration - 0.05;
+            string suffix = full
+                ? Naming.BuildSuffix(0, 0)
+                : Naming.BuildSuffix(_wave.SelStart, Math.Max(0, _wave.SelEnd - _wave.SelStart));
+            // 通过 ExportFileName 统一截断「标题 + 后缀 + 扩展名」总长；预留最长扩展名 .flac
+            string withExt = Naming.ExportFileName(_session.Title, suffix, ".flac", Naming.MaxFileNameLength, "audio");
             _settingName = true;
-            _txtName.Text = Naming.SanitizeName(_session.Title) + suffix;
+            _txtName.Text = Naming.StripExtension(withExt, ".flac");
             _settingName = false;
         }
 

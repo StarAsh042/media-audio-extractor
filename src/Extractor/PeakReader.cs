@@ -1,17 +1,5 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
@@ -19,7 +7,13 @@ namespace MediaAudioExtractor
     {
         public static float[] ReadPeaksFromWav(string path, int buckets, out double seconds)
         {
-            return ReadPeaksRange(path, 0, -1, buckets, out seconds);
+            bool ok;
+            return ReadPeaksFromWav(path, buckets, out seconds, out ok);
+        }
+
+        public static float[] ReadPeaksFromWav(string path, int buckets, out double seconds, out bool ok)
+        {
+            return ReadPeaksRange(path, 0, -1, buckets, out seconds, out ok);
         }
 
         private static bool OpenWav(string path, out FileStream fs, out int rate, out int channels,
@@ -35,12 +29,14 @@ namespace MediaAudioExtractor
                 if (new string(br.ReadChars(4)) != "WAVE") { return false; }
                 int bits = 16;
                 long dataLen = 0;
+                bool fmtSeen = false;
                 while (fs.Position + 8 <= fs.Length)
                 {
                     string id = new string(br.ReadChars(4));
                     uint size = br.ReadUInt32();
                     if (id == "fmt ")
                     {
+                        if (size < 16) { return false; }
                         int af = br.ReadUInt16();
                         channels = br.ReadUInt16();
                         rate = br.ReadInt32();
@@ -50,6 +46,7 @@ namespace MediaAudioExtractor
                         long skip = (long)size - 16;
                         if (skip > 0) { fs.Seek(skip, SeekOrigin.Current); }
                         if (af != 1 || bits != 16) { return false; }
+                        fmtSeen = true;
                     }
                     else if (id == "data")
                     {
@@ -62,9 +59,9 @@ namespace MediaAudioExtractor
                         fs.Seek((long)size + (size % 2), SeekOrigin.Current);
                     }
                 }
-                if (dataOffset < 0 || dataLen <= 0) { return false; }
+                if (!fmtSeen || dataOffset < 0 || dataLen <= 0 || channels <= 0 || rate <= 0) { return false; }
                 totalSamples = dataLen / (2L * channels);
-                return true;
+                return totalSamples > 0;
             }
             catch (Exception)
             {
@@ -73,11 +70,23 @@ namespace MediaAudioExtractor
             }
         }
 
-        /// <summary>读取 [t0,t1] 区间的波形包络（t1&lt;=0 表示到结尾）。</summary>
+        /// <summary>
+        /// 读取 [t0,t1] 区间的波形包络（t1&lt;=0 表示到结尾）。
+        /// 峰值为绝对振幅 0..1（sample / 32768），不做区间归一化，保证整段/放大视图一致。
+        /// ok 为 false 表示文件缺失/损坏/读取失败，调用方应保留旧包络而不是用全 0 覆盖。
+        /// </summary>
         public static float[] ReadPeaksRange(string path, double t0, double t1, int buckets,
                                              out double totalSeconds)
         {
+            bool ok;
+            return ReadPeaksRange(path, t0, t1, buckets, out totalSeconds, out ok);
+        }
+
+        public static float[] ReadPeaksRange(string path, double t0, double t1, int buckets,
+                                             out double totalSeconds, out bool ok)
+        {
             totalSeconds = 0;
+            ok = false;
             if (buckets < 16) { buckets = 16; }
             float[] peaks = new float[buckets];
             FileStream fs = null;
@@ -96,15 +105,15 @@ namespace MediaAudioExtractor
                 long s0 = (long)(t0 * rate);
                 long s1 = (long)(t1 * rate);
                 if (s0 < 0) { s0 = 0; }
+                if (s0 > totalSamples) { s0 = totalSamples; }
                 if (s1 > totalSamples) { s1 = totalSamples; }
                 long count = s1 - s0;
-                if (count <= 0) { return peaks; }
+                if (count <= 0) { ok = true; return peaks; }
 
                 fs.Seek(dataOffset + s0 * 2L * channels, SeekOrigin.Begin);
                 int bufBytes = 1 << 16;
                 byte[] buf = new byte[bufBytes];
                 long done = 0;
-                float max = 0f;
                 while (done < count)
                 {
                     long leftSamples = count - done;
@@ -114,6 +123,7 @@ namespace MediaAudioExtractor
                     int got = fs.Read(buf, 0, want);
                     if (got <= 0) { break; }
                     int frames = got / (2 * channels);
+                    if (frames <= 0) { break; }
                     for (int i = 0; i < frames; i++)
                     {
                         int a = 0;
@@ -125,18 +135,16 @@ namespace MediaAudioExtractor
                             if (av > a) { a = av; }
                         }
                         int b = (int)(((done + i) * (long)buckets) / count);
+                        if (b < 0) { b = 0; }
                         if (b >= buckets) { b = buckets - 1; }
-                        if (a > peaks[b]) { peaks[b] = a; }
-                        if (a > max) { max = a; }
+                        float f = a / 32768f;
+                        if (f > peaks[b]) { peaks[b] = f; }
                     }
                     done += frames;
                 }
-                if (max > 0)
-                {
-                    for (int i = 0; i < buckets; i++) { peaks[i] = peaks[i] / max; }
-                }
+                ok = true;
             }
-            catch (Exception) { }
+            catch (Exception) { ok = false; }
             finally
             {
                 try { fs.Dispose(); } catch (Exception) { }

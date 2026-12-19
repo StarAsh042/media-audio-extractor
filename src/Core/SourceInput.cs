@@ -1,34 +1,54 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
+    /// <summary>GUI / CLI 共用的输入解析结果。</summary>
+    internal sealed class ResolvedSource
+    {
+        public string LocalPath;
+        public string Url;
+        public string Error;
+
+        public bool IsLocal { get { return LocalPath != null; } }
+        public bool IsUrl { get { return Url != null; } }
+    }
+
     internal static class SourceInput
     {
+        /// <summary>
+        /// 是否为网络（UNC）路径。
+        /// 必须在任何 File.Exists / ffmpeg 之前判断 —— 那些调用本身就会向该主机
+        /// 发起 SMB 连接，可能把本机 NTLM 凭据交给对方。
+        /// </summary>
         public static bool IsUncPath(string s)
         {
             if (string.IsNullOrEmpty(s)) { return false; }
-            string t = s.Trim();
-            return t.StartsWith("\\\\") || t.StartsWith("//");
+            string t = s.Trim().Trim('"').Trim();
+            if (t.Length == 0) { return false; }
+            // \\?\UNC\host\share 与 \??\UNC\host\share 也是网络路径
+            if (t.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith(@"\??\UNC\", StringComparison.OrdinalIgnoreCase)) { return true; }
+            // \\?\C:\... 与 \??\C:\... 是本地扩展路径，不是 UNC
+            if (t.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith(@"\??\", StringComparison.OrdinalIgnoreCase)) { return false; }
+            return t.StartsWith(@"\\", StringComparison.Ordinal) ||
+                   t.StartsWith("//", StringComparison.Ordinal);
         }
 
+        /// <summary>去掉资源管理器「复制为路径」带来的首尾引号与空白。</summary>
+        public static string TrimPathQuotes(string input)
+        {
+            if (input == null) { return null; }
+            return input.Trim().Trim('"').Trim();
+        }
+
+        /// <summary>判断输入是否为「已存在的本地文件」，是则返回完整路径，否则返回 null。</summary>
         public static string ResolveLocalFile(string input)
         {
-            if (string.IsNullOrEmpty(input)) { return null; }
-            string s = input.Trim().Trim('"').Trim();
-            if (s.Length == 0) { return null; }
+            string s = TrimPathQuotes(input);
+            if (string.IsNullOrEmpty(s)) { return null; }
             // UNC 路径直接按「不是本地文件」处理，绝不能走到 File.Exists
             if (IsUncPath(s)) { return null; }
             try
@@ -37,6 +57,40 @@ namespace MediaAudioExtractor
             }
             catch (Exception) { }
             return null;
+        }
+
+        /// <summary>
+        /// 统一解析输入：先拦 UNC，再判断本地文件，最后按分享文案/网址整理。
+        /// 所有错误都放进 ResolvedSource.Error，GUI 与 CLI 不再各写一套。
+        /// </summary>
+        public static ResolvedSource Resolve(string raw)
+        {
+            ResolvedSource r = new ResolvedSource();
+            if (raw == null || raw.Trim().Length == 0)
+            {
+                r.Error = "请输入视频网址，或选择一个本地音频、视频文件。";
+                return r;
+            }
+            if (IsUncPath(raw))
+            {
+                r.Error = "不支持网络路径（\\\\ 开头）。载入它会向该地址发起 SMB 连接并可能泄露本机凭据；" +
+                          "请先把文件复制到本地磁盘再载入。";
+                return r;
+            }
+            string local = ResolveLocalFile(raw);
+            if (local != null)
+            {
+                r.LocalPath = local;
+                return r;
+            }
+            string url = NormalizeMediaUrl(raw);
+            if (url == null)
+            {
+                r.Error = "请输入视频网址（以 http:// 或 https:// 开头），或选择一个本地音频、视频文件。";
+                return r;
+            }
+            r.Url = url;
+            return r;
         }
 
         /// <summary>
@@ -66,6 +120,52 @@ namespace MediaAudioExtractor
         private static readonly string[] BiliPathWords =
             { "video", "favlist", "favorite", "space", "list", "bangumi", "medialist", "read", "opus", "channel", "collections" };
 
+        /// <summary>从分享文案里提取第一条 http(s) 链接，并去掉紧邻的中文/尾部标点。</summary>
+        public static string ExtractUrl(string text)
+        {
+            if (string.IsNullOrEmpty(text)) { return null; }
+            Match m = Regex.Match(text, @"https?://[^\s""'<>，。！？；：、）】》」』”’]+");
+            if (!m.Success) { return null; }
+            return TrimTrailingPunctuation(m.Value);
+        }
+
+        private static string TrimTrailingPunctuation(string s)
+        {
+            if (string.IsNullOrEmpty(s)) { return s; }
+            while (s.Length > 0)
+            {
+                char c = s[s.Length - 1];
+                bool trim = "，。！？；：、】》」』”’.,;:!?".IndexOf(c) >= 0;
+                if (!trim)
+                {
+                    char open = '\0';
+                    if (c == ')') { open = '('; }
+                    else if (c == ']') { open = '['; }
+                    else if (c == '}') { open = '{'; }
+                    else if (c == '）') { open = '（'; }
+                    if (open != '\0')
+                    {
+                        int closeCount = 0, openCount = 0;
+                        for (int i = 0; i < s.Length; i++)
+                        {
+                            if (s[i] == c) { closeCount++; }
+                            else if (s[i] == open) { openCount++; }
+                        }
+                        trim = closeCount > openCount;
+                    }
+                }
+                if (!trim) { break; }
+                s = s.Substring(0, s.Length - 1);
+            }
+            return s;
+        }
+
+        private static bool IsBilibiliHost(string s)
+        {
+            return Regex.IsMatch(s, @"^https?://(?:[^/]+\.)?(?:bilibili\.com|b23\.tv)(?:/|$)",
+                                  RegexOptions.IgnoreCase);
+        }
+
         /// <summary>
         /// 把用户粘贴的文本整理成 yt-dlp 能直接用的网址：
         /// 先从分享文案里挑出 http / https 链接（地址常常被中文包裹），
@@ -76,25 +176,28 @@ namespace MediaAudioExtractor
         public static string NormalizeMediaUrl(string raw)
         {
             if (string.IsNullOrEmpty(raw)) { return null; }
-            string s = raw.Trim();
-            Match m = Regex.Match(s, @"https?://[^\s""'<>]+");
-            bool hasLink = m.Success;
-            if (hasLink) { s = m.Value; }
-
-            // BV / av 视频号：短链（b23.tv）或分享文案里只有裸编号时，拼成标准地址。
-            // 已经是 /video/ 形式的地址不动它（多 P 的 ?p= 参数要原样保留，交给下面的语言段处理）。
-            if (!Regex.IsMatch(s, @"/video/", RegexOptions.IgnoreCase))
+            string text = raw.Trim();
+            string s = ExtractUrl(text);
+            bool hasLink = s != null;
+            if (!hasLink)
             {
-                Match bv = Regex.Match(s, @"BV[0-9A-Za-z]{5,12}");
-                Match av = Regex.Match(s, @"(?:^|[^A-Za-z0-9])av(\d{1,12})", RegexOptions.IgnoreCase);
-                if (bv.Success) { s = "https://www.bilibili.com/video/" + bv.Value + "/"; }
-                else if (av.Success && (Regex.IsMatch(s, @"bilibili\.com|b23\.tv", RegexOptions.IgnoreCase) || !hasLink))
+                s = TrimPathQuotes(text);
+                // 只有「没有链接」时才从裸文本里识别 BV / av 号。
+                // 链接里偶然出现 BV 字样（例如搜索参数）不能被改写。
+                Match bv = Regex.Match(s, @"(?:^|[^0-9A-Za-z])(BV[0-9A-Za-z]{10})(?![0-9A-Za-z])");
+                Match av = Regex.Match(s, @"(?:^|[^0-9A-Za-z])av(\d{1,12})(?![0-9A-Za-z])",
+                                       RegexOptions.IgnoreCase);
+                if (bv.Success)
+                {
+                    s = "https://www.bilibili.com/video/" + bv.Groups[1].Value + "/";
+                }
+                else if (av.Success)
                 {
                     s = "https://www.bilibili.com/video/av" + av.Groups[1].Value + "/";
                 }
             }
 
-            if (!IsSafeUrl(s)) { return hasLink ? s : null; }
+            if (!IsSafeUrl(s)) { return null; }
 
             // 去掉 B 站路径里的语言段（只认「语言段 + 已知栏目」的组合，避免误伤正常地址）
             Match l = Regex.Match(s,
@@ -120,6 +223,32 @@ namespace MediaAudioExtractor
                 }
             }
             return s;
+        }
+
+        /// <summary>下载入口用：整理网址并在日志里说明改了什么（没改就原样返回）。</summary>
+        public static string NormalizeOrThrow(string raw, Action<string> log)
+        {
+            if (string.IsNullOrEmpty(raw))
+            {
+                throw new InvalidOperationException("网址为空：请输入视频网址。");
+            }
+            if (IsUncPath(raw))
+            {
+                throw new InvalidOperationException(
+                    "不支持网络路径（\\\\ 开头）。载入它会向该地址发起 SMB 连接并可能泄露本机凭据；" +
+                    "请先把文件复制到本地磁盘再载入。");
+            }
+            string n = NormalizeMediaUrl(raw);
+            if (n == null || !IsSafeUrl(n))
+            {
+                throw new InvalidOperationException(
+                    "网址无效：只接受以 http:// 或 https:// 开头、且不含引号或空白的网址。");
+            }
+            if (log != null && !string.Equals(n, raw, StringComparison.Ordinal))
+            {
+                log("已自动整理网址：" + raw + "  →  " + n);
+            }
+            return n;
         }
     }
 }

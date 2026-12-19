@@ -1,17 +1,7 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
@@ -23,22 +13,13 @@ namespace MediaAudioExtractor
             if (_busy || _session == null) { return; }
             double s = _wave.SelStart;
             double en = _wave.SelEnd;
-            if (en - s < 0.05)
+            if (!Limits.IsValidClipDuration(en - s))
             {
-                if (!Silent)
-                {
-                    MessageBox.Show(this, "选区太短，请拖动操作杆选择更长的片段。", "提示",
-                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                ShowInputError("提示", "选区太短，请拖动操作杆选择更长的片段（最短 0.05 秒）。");
                 return;
             }
-            string outDir = _txtOut.Text.Trim();
-            try { Directory.CreateDirectory(outDir); }
-            catch (Exception ex)
-            {
-                if (!Silent) { MessageBox.Show(this, "无法写入该目录：\n" + ex.Message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                return;
-            }
+            string outDir;
+            if (!PrepareOutDir(out outDir)) { return; }
 
             string format = "mp3";
             if (_cmbFormat.SelectedIndex == 1) { format = "m4a"; }
@@ -48,68 +29,81 @@ namespace MediaAudioExtractor
             if (name.Length == 0) { name = "audio"; }
 
             StopPlayback();
-            _cancel = false;
-            _busy = true;
-            UpdateUiState();
+            CancellationTokenSource cts = new CancellationTokenSource();
+            BeginJob(cts, "export");
+            _lblExportStatus.Text = "正在准备导出 …";
             AppendLog("=== 导出选区 " + Fmt.Num(s) + "s ~ " + Fmt.Num(en) + "s ，格式 " + format + " ===");
 
             string src = _session.SourcePath;
-            string wd = WorkDir;
-            Thread t = new Thread(new ThreadStart(delegate { JobExport(src, s, en - s, format, outDir, name, wd); }));
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                JobExport(src, s, en - s, format, outDir, name, cts);
+            }));
             t.IsBackground = true;
             t.Start();
         }
 
         private void JobExport(string src, double start, double dur, string format,
-                               string outDir, string name, string workDir)
+                               string outDir, string name, CancellationTokenSource cts)
         {
+            CancellationToken token = cts.Token;
             Extractor ex = new Extractor();
             ex.Status += delegate(string s2) { Post(delegate { _lblExportStatus.Text = s2; }); };
             ex.Log += delegate(string s2) { LogLine(s2); };
-            _cancelEngine = ex;
+
+            string path = null;
+            string errMsg = null;
             try
             {
-                string path = ex.CutLocalFile(src, start, dur, format, outDir, name, workDir);
-                double real = Extractor.ProbeDuration(path);
-                Post(delegate
+                path = ex.CutLocalFile(src, start, dur, format, outDir, name, token);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception err) { errMsg = err.Message; }
+
+            double real = 0;
+            if (path != null)
+            {
+                try { real = Extractor.ProbeDuration(path); } catch (Exception) { }
+            }
+            bool cancelled = path == null && (token.IsCancellationRequested || errMsg == null);
+            double realDur = real;
+            bool posted = Post(delegate
+            {
+                if (_closing || IsDisposed)
                 {
-                    _busy = false;
+                    try { cts.Dispose(); } catch (Exception) { }
+                    return;
+                }
+                _busy = false;
+                FinishJob(cts);
+                if (path != null)
+                {
                     _lastFile = path;
-                    UpdateUiState();
-                    _lblExportStatus.Text = "✔ 已导出：" + path + "（" + real.ToString("0.00") + " 秒）";
-                    AppendLog("✔ 导出完成，输出时长 " + real.ToString("0.00") + " 秒");
-                });
-            }
-            catch (Exception err)
-            {
-                bool cancelled = _cancel;
-                Post(delegate
+                    _lastFileDir = outDir;
+                    _lblExportStatus.Text = "✔ 已导出：" + path + "（" + realDur.ToString("0.00") + " 秒）";
+                    AppendLog("✔ 导出完成，输出时长 " + realDur.ToString("0.00") + " 秒");
+                }
+                else if (cancelled)
                 {
-                    _busy = false;
-                    UpdateUiState();
-                    if (cancelled)
+                    _lblExportStatus.Text = "已取消";
+                    AppendLog("导出已取消。");
+                }
+                else
+                {
+                    _lblExportStatus.Text = "导出失败：" + errMsg;
+                    AppendLog("✘ 导出失败：" + errMsg);
+                    if (!Silent)
                     {
-                        _lblExportStatus.Text = "已取消";
-                        AppendLog("导出已取消。");
+                        MessageBox.Show(this, errMsg, "导出失败",
+                                        MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
-                    else
-                    {
-                        _lblExportStatus.Text = "导出失败：" + err.Message;
-                        AppendLog("✘ 导出失败：" + err.Message);
-                        if (!Silent)
-                        {
-                            MessageBox.Show(this, err.Message, "导出失败",
-                                            MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                    }
-                });
-            }
-            finally
+                }
+                RefreshUiState();
+            });
+            if (!posted)
             {
-                _cancelEngine = null;
+                try { cts.Dispose(); } catch (Exception) { }
             }
         }
-
-        private Extractor _cancelEngine;
     }
 }

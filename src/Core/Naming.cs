@@ -1,22 +1,14 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
     internal static class Naming
     {
+        /// <summary>导出文件名（含扩展名）的统一上限，避免在资源管理器里超出 255 字符。</summary>
+        public const int MaxFileNameLength = 120;
+
         internal static string NormalizeFormat(string f)
         {
             if (f == null) { return "mp3"; }
@@ -39,7 +31,7 @@ namespace MediaAudioExtractor
                 sb.Append(ok ? c : '_');
             }
             string s = sb.ToString().Trim().TrimEnd('.');
-            if (s.Length > 80) { s = s.Substring(0, 80).TrimEnd(' ', '.'); }
+            if (s.Length > MaxFileNameLength) { s = s.Substring(0, MaxFileNameLength).TrimEnd(' ', '.'); }
             // Windows 保留设备名（CON / NUL / COM1 …）即使带扩展名也不能作为文件名，
             // 写入会落到设备上或直接失败，这里统一加前缀避开。
             if (IsReservedName(s)) { s = "_" + s; }
@@ -68,11 +60,70 @@ namespace MediaAudioExtractor
             return false;
         }
 
+        /// <summary>若文件名已经带目标扩展名，先去掉，避免生成 abc.mp3.mp3。</summary>
+        public static string StripExtension(string name, string ext)
+        {
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(ext)) { return name; }
+            string suffix = ext[0] == '.' ? ext : "." + ext;
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return name.Substring(0, name.Length - suffix.Length);
+            }
+            return name;
+        }
+
+        /// <summary>清洗用户文件名：去掉非法字符、目标扩展名重复，并在为空时回退。</summary>
+        public static string PrepareBaseName(string raw, string ext, string fallback)
+        {
+            string name = SanitizeName(raw);
+            name = StripExtension(name, ext).Trim().TrimEnd('.');
+            string e = string.IsNullOrEmpty(ext) ? "" : (ext[0] == '.' ? ext : "." + ext);
+            int maxBase = MaxFileNameLength - e.Length;
+            if (maxBase < 8) { maxBase = 8; }
+            if (name.Length > maxBase) { name = name.Substring(0, maxBase).TrimEnd(' ', '.'); }
+            if (name.Length == 0)
+            {
+                name = SanitizeName(fallback);
+                if (name.Length == 0) { name = "audio"; }
+                if (name.Length > maxBase) { name = name.Substring(0, maxBase).TrimEnd(' ', '.'); }
+                if (name.Length == 0) { name = "audio"; }
+            }
+            if (IsReservedName(name)) { name = "_" + name; }
+            return name;
+        }
+
+        /// <summary>标题 + 后缀 + 扩展名总长受限，避免在资源管理器里超出 255 字符。</summary>
+        public static string ExportFileName(string title, string suffix, string ext, int maxLength)
+        {
+            return ExportFileName(title, suffix, ext, maxLength, "audio");
+        }
+
+        /// <summary>同上；标题清洗后为空时回退到 fallback（下载音频 audio / 下载视频 video）。</summary>
+        public static string ExportFileName(string title, string suffix, string ext, int maxLength, string fallback)
+        {
+            string t = SanitizeName(title);
+            string e = ext == null ? "" : (ext[0] == '.' ? ext : "." + ext);
+            string s = suffix == null ? "" : suffix;
+            int room = maxLength - e.Length - s.Length;
+            if (room < 8) { room = 8; }
+            if (t.Length > room) { t = t.Substring(0, room).TrimEnd(' ', '.'); }
+            if (t.Length == 0)
+            {
+                t = SanitizeName(fallback);
+                if (t.Length == 0) { t = "audio"; }
+                if (t.Length > room) { t = t.Substring(0, room).TrimEnd(' ', '.'); }
+                if (t.Length == 0) { t = "audio"; }
+            }
+            return t + s + e;
+        }
+
         internal static string BuildSuffix(double start, double dur)
         {
             if (dur <= 0) { return "_完整音频"; }
-            if (start <= 0) { return "_前" + Fmt.Num(dur) + "秒"; }
-            return "_" + Fmt.Num(start) + "s-" + Fmt.Num(start + dur) + "s";
+            double a = Math.Round(Math.Max(0, start), 1, MidpointRounding.AwayFromZero);
+            double b = Math.Round(Math.Max(0, start + dur), 1, MidpointRounding.AwayFromZero);
+            if (b < a) { b = a; }
+            return "_" + Fmt.Num(a) + "s-" + Fmt.Num(b) + "s";
         }
 
         public static string UniquePath(string path)
