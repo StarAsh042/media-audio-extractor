@@ -634,6 +634,31 @@ namespace MediaAudioExtractor
                         True(Math.Abs(fd - 0.8) < 0.4, "带滤镜 m4a 时长 0.8 附近: " + fd);
                         True(flogs.ToString().Contains("强制重编码为 AAC"), "日志说明 m4a 有滤镜改走 AAC");
                     });
+
+                    RunCase(report, "媒体：取消导出无残留", delegate
+                    {
+                        Tools.Ensure();
+                        string outDir = Path.Combine(mediaDir, "cancel");
+                        Directory.CreateDirectory(outDir);
+                        string root = Workspace.RootDir;
+                        int before = Directory.Exists(root) ? Directory.GetDirectories(root).Length : 0;
+                        CancellationTokenSource cts = new CancellationTokenSource();
+                        Extractor exc = new Extractor();
+                        // 第一条日志（导出参数）出现在工作区已创建、ffmpeg 尚未启动时；
+                        // 在此取消即可覆盖「取消后清理工作区、不产出成品」的路径。
+                        exc.Log += delegate(string s) { cts.Cancel(); };
+                        bool threw = false;
+                        try
+                        {
+                            exc.CutLocalFile(wav, 0.0, 1.0, ExportOptions.Defaults("mp3"), outDir, "cancel", cts.Token);
+                        }
+                        catch (OperationCanceledException) { threw = true; }
+                        finally { cts.Dispose(); }
+                        True(threw, "取消应抛 OperationCanceledException");
+                        Eq(0, Directory.GetFiles(outDir).Length, "输出目录无残留文件");
+                        int after = Directory.Exists(root) ? Directory.GetDirectories(root).Length : 0;
+                        Eq(before, after, "工作区目录已清理");
+                    });
                 }
                 finally
                 {

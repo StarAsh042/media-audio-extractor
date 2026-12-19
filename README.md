@@ -226,6 +226,10 @@ MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark]
 
 「来源」既可以是网址，也可以是本地文件路径（自检全程无需外网，可配合本地 HTTP 服务使用）。
 
+CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest`（纯逻辑）、`--dumpui`（浅色与深色）、`--themetest`；
+`--selftest --media` 只在非 PR 的 push / 手动触发时运行（PR 来自不可信分支，只下载校验内置组件、不执行它们）。
+任一步失败都会把报告与截图作为 artifact 上传。
+
 ## 已知限制
 
 - 需要系统安装 .NET Framework 4.x（Windows 10 / 11 默认自带）。
