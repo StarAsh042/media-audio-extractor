@@ -59,6 +59,7 @@ namespace MediaAudioExtractor
         private Rectangle _rcPatchPlate, _rcMonitorPlate, _rcGrille, _rcVuL, _rcVuR;
         private int _headerH = 56, _footerH = 36;
         private Size _lastLayoutSize;
+        private bool _inSizeMove;   // 正在拖动边框/最大化动画：期间拉伸缓存，松手后再排版
 
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
@@ -182,7 +183,7 @@ namespace MediaAudioExtractor
             _chkLowCut.CheckedChanged += OnExportOptionChanged;
             _chkLoudnorm.CheckedChanged += OnExportOptionChanged;
 
-            Resize += delegate { LayoutKx9(); };
+            Resize += delegate { if (!_inSizeMove) { LayoutKx9(); } };
             ResumeLayout(false);
             PerformLayout();
             LayoutKx9();
@@ -367,6 +368,14 @@ namespace MediaAudioExtractor
         internal void PaintMachine(Graphics g)
         {
             if (_canvas == null || _hit.Count == 0) { return; }
+            // 交互缩放期间：直接拉伸已有图层（便宜），松手后再重新烘焙与排版
+            if (_inSizeMove && _caseLayer != null && _staticSize != ClientSize)
+            {
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImage(_caseLayer, new Rectangle(Point.Empty, ClientSize));
+                g.DrawImage(_contentLayer, new Rectangle(Point.Empty, ClientSize));
+                return;
+            }
             EnsureLayers();
             if (_caseLayer != null) { g.DrawImageUnscaled(_caseLayer, 0, 0); }
 

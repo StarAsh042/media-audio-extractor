@@ -531,8 +531,15 @@ namespace MediaAudioExtractor
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x0231) { _inSizeMove = true; }          // WM_ENTERSIZEMOVE
             base.WndProc(ref m);
-            if (m.Msg == 0x001A)      // WM_SETTINGCHANGE：系统主题变化
+            if (m.Msg == 0x0232)                                  // WM_EXITSIZEMOVE
+            {
+                _inSizeMove = false;
+                LayoutKx9();
+                if (_canvas != null) { _canvas.Invalidate(); }
+            }
+            else if (m.Msg == 0x001A)      // WM_SETTINGCHANGE：系统主题变化
             {
                 string k = null;
                 try { k = Marshal.PtrToStringUni(m.LParam); }

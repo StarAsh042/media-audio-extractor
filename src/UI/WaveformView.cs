@@ -471,13 +471,52 @@ namespace MediaAudioExtractor
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _paper != null) { _paper.Dispose(); _paper = null; }
+            if (disposing)
+            {
+                if (_paper != null) { _paper.Dispose(); _paper = null; }
+                if (_baseCache != null) { _baseCache.Dispose(); _baseCache = null; }
+            }
             base.Dispose(disposing);
+        }
+
+        // ---- 底图缓存：网格/包络/刻度只在数据或视图变化时重画，播放头/选区单独叠加 ----
+        private Bitmap _baseCache;
+        private Size _baseSize;
+        private float[] _keyPeaks;
+        private double _keyViewStart, _keyViewEnd, _keyPeakStart, _keyPeakEnd, _keyDecoded, _keyDuration;
+        private bool _keyChart, _keyHasAudio;
+
+        private bool BaseCacheValid()
+        {
+            return _baseCache != null && _baseSize == ClientSize
+                && ReferenceEquals(_keyPeaks, Peaks)
+                && _keyViewStart == ViewStart && _keyViewEnd == ViewEnd
+                && _keyPeakStart == PeakStart && _keyPeakEnd == PeakEnd
+                && _keyDecoded == DecodedFraction && _keyDuration == Duration
+                && _keyChart == ChartMode && _keyHasAudio == HasAudio;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
+            if (!BaseCacheValid())
+            {
+                if (_baseCache != null) { _baseCache.Dispose(); }
+                _baseCache = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+                using (Graphics bg = Graphics.FromImage(_baseCache)) { PaintBase(bg); }
+                _baseSize = ClientSize;
+                _keyPeaks = Peaks;
+                _keyViewStart = ViewStart; _keyViewEnd = ViewEnd;
+                _keyPeakStart = PeakStart; _keyPeakEnd = PeakEnd;
+                _keyDecoded = DecodedFraction; _keyDuration = Duration;
+                _keyChart = ChartMode; _keyHasAudio = HasAudio;
+            }
+            g.DrawImageUnscaled(_baseCache, 0, 0);
+            PaintOverlay(g);
+        }
+
+        private void PaintBase(Graphics g)
+        {
             Rectangle rc = ClientRectangle;
             g.DrawImageUnscaled(PaperBitmap(), 0, 0);
 
@@ -543,55 +582,39 @@ namespace MediaAudioExtractor
             if (drawnW < 0) { drawnW = 0; }
             if (drawnW > w) { drawnW = w; }
 
-            if (ChartMode)
+            if (drawnW >= 2)
             {
-                // 线条记录图：逐点连线，更像走纸记录仪
-                using (Pen ink = new Pen(_theme.WaveBar, 1.2f))
+                Point[] top = new Point[drawnW];
+                Point[] bot = new Point[drawnW];
+                for (int x = 0; x < drawnW; x++)
                 {
-                    Point prev = Point.Empty;
-                    bool hasPrev = false;
-                    for (int x = 0; x < drawnW; x++)
-                    {
-                        double t = ViewStart + (x / (double)w) * Span;
-                        int i = (int)((t - ps) / (pe - ps) * n);
-                        if (i < 0) { i = 0; }
-                        if (i >= n) { i = n - 1; }
-                        int h = (int)Math.Round(Peaks[i] * half);
-                        if (h < 1) { h = 1; }
-                        Point pt = new Point(Pad + x, mid - h);
-                        if (hasPrev) { g.DrawLine(ink, prev, pt); }
-                        prev = pt;
-                        hasPrev = true;
-                    }
+                    double t = ViewStart + (x / (double)w) * Span;
+                    int i = (int)((t - ps) / (pe - ps) * n);
+                    if (i < 0) { i = 0; }
+                    if (i >= n) { i = n - 1; }
+                    int h = (int)Math.Round(Peaks[i] * half);
+                    if (h < 1) { h = 1; }
+                    top[x] = new Point(Pad + x, mid - h);
+                    bot[x] = new Point(Pad + x, mid + h);
                 }
-            }
-            else
-            {
-                // 实心包络用半透明墨色填充，再描出上下包络线，接近走纸记录仪的墨迹
-                using (SolidBrush wave = new SolidBrush(Color.FromArgb(150, _theme.WaveBar)))
                 using (Pen edge = new Pen(_theme.WaveBar, 1f))
                 {
-                    Point prevTop = Point.Empty, prevBot = Point.Empty;
-                    bool hasPrev = false;
-                    for (int x = 0; x < drawnW; x++)
+                    if (ChartMode)
                     {
-                        double t = ViewStart + (x / (double)w) * Span;
-                        int i = (int)((t - ps) / (pe - ps) * n);
-                        if (i < 0) { i = 0; }
-                        if (i >= n) { i = n - 1; }
-                        int h = (int)Math.Round(Peaks[i] * half);
-                        if (h < 1) { h = 1; }
-                        g.FillRectangle(wave, Pad + x, mid - h, 1, h * 2);
-                        Point pt = new Point(Pad + x, mid - h);
-                        Point pb = new Point(Pad + x, mid + h);
-                        if (hasPrev)
+                        g.DrawLines(edge, top);
+                    }
+                    else
+                    {
+                        // 实心包络：一次填充多边形，再描上下包络线（比逐像素画快得多）
+                        Point[] poly = new Point[drawnW * 2];
+                        Array.Copy(top, poly, drawnW);
+                        for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
+                        using (SolidBrush wave = new SolidBrush(Color.FromArgb(150, _theme.WaveBar)))
                         {
-                            g.DrawLine(edge, prevTop, pt);
-                            g.DrawLine(edge, prevBot, pb);
+                            g.FillPolygon(wave, poly);
                         }
-                        prevTop = pt;
-                        prevBot = pb;
-                        hasPrev = true;
+                        g.DrawLines(edge, top);
+                        g.DrawLines(edge, bot);
                     }
                 }
             }
@@ -604,6 +627,39 @@ namespace MediaAudioExtractor
                     g.DrawLine(rest, Pad + drawnW, mid, Pad + w, mid);
                 }
             }
+
+            // 刻度尺：步长含 0.1/0.2/0.5 秒；<1 秒按 0.1 秒精度显示；按文字宽度跳过重叠标签
+            using (Pen tick = new Pen(_theme.Ruler))
+            using (SolidBrush tl = new SolidBrush(_theme.RulerText))
+            {
+                double step = NiceStep(Span, w);
+                double first = Math.Ceiling(ViewStart / step - 1e-9) * step;
+                float lastRight = float.NegativeInfinity;
+                for (double t = first; t <= ViewEnd + step * 1e-6; t += step)
+                {
+                    if (t < -1e-9) { continue; }
+                    double tv = t < 0 ? 0 : t;
+                    int x = XAt(tv);
+                    g.DrawLine(tick, x, plotBottom + 1, x, plotBottom + 5);
+                    string s = TickLabel(tv, step);
+                    SizeF sz = g.MeasureString(s, Font);
+                    float tx = x - sz.Width / 2;
+                    if (tx < 0) { tx = 0; }
+                    if (tx + sz.Width > rc.Width) { tx = Math.Max(0, rc.Width - sz.Width); }
+                    if (tx < lastRight + 4) { continue; }
+                    g.DrawString(s, Font, tl, tx, plotBottom + 6);
+                    lastRight = tx + sz.Width;
+                }
+            }
+        }
+
+        private void PaintOverlay(Graphics g)
+        {
+            Rectangle rc = ClientRectangle;
+            int plotTop = 18;
+            int plotBottom = rc.Height - RulerH - 4;
+            int w = rc.Width - Pad * 2;
+            if (w <= 10 || plotBottom <= plotTop) { return; }
 
             int xs = XAt(SelStart), xe = XAt(SelEnd);
             if (xe - xs < 2) { xe = xs + 2; }
@@ -650,32 +706,7 @@ namespace MediaAudioExtractor
                     });
                 }
             }
-
-            // 刻度尺：步长含 0.1/0.2/0.5 秒；<1 秒按 0.1 秒精度显示；按文字宽度跳过重叠标签
-            using (Pen tick = new Pen(_theme.Ruler))
-            using (SolidBrush tl = new SolidBrush(_theme.RulerText))
-            {
-                double step = NiceStep(Span, w);
-                double first = Math.Ceiling(ViewStart / step - 1e-9) * step;
-                float lastRight = float.NegativeInfinity;
-                for (double t = first; t <= ViewEnd + step * 1e-6; t += step)
-                {
-                    if (t < -1e-9) { continue; }
-                    double tv = t < 0 ? 0 : t;
-                    int x = XAt(tv);
-                    g.DrawLine(tick, x, plotBottom + 1, x, plotBottom + 5);
-                    string s = TickLabel(tv, step);
-                    SizeF sz = g.MeasureString(s, Font);
-                    float tx = x - sz.Width / 2;
-                    if (tx < 0) { tx = 0; }
-                    if (tx + sz.Width > rc.Width) { tx = Math.Max(0, rc.Width - sz.Width); }
-                    if (tx < lastRight + 4) { continue; }
-                    g.DrawString(s, Font, tl, tx, plotBottom + 6);
-                    lastRight = tx + sz.Width;
-                }
-            }
         }
-
         internal static string TickLabel(double t, double step)
         {
             if (step < 1.0) { return Fmt.Clock(t); }

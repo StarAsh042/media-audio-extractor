@@ -37,6 +37,8 @@ namespace MediaAudioExtractor
     // ------------------------------------------------------------------
     internal static class KxPaint
     {
+        private static readonly Pen RidgePen = new Pen(Color.FromArgb(70, 20, 10, 6));
+
         // ---------------- 机壳 ----------------
         public static void Case(Graphics g, Size size)
         {
@@ -333,17 +335,14 @@ namespace MediaAudioExtractor
             {
                 g.FillEllipse(lb, body);
             }
-            for (int i = 0; i < 60; i++)
+            for (int i = 0; i < 36; i++)
             {
-                double ang = i * Math.PI * 2 / 60;
+                double ang = i * Math.PI * 2 / 36;
                 int x1 = body.X + body.Width / 2 + (int)Math.Round(Math.Cos(ang) * (body.Width / 2.0 - 3));
                 int y1 = body.Y + body.Height / 2 + (int)Math.Round(Math.Sin(ang) * (body.Height / 2.0 - 3));
                 int x2 = body.X + body.Width / 2 + (int)Math.Round(Math.Cos(ang) * (body.Width / 2.0 - 1));
                 int y2 = body.Y + body.Height / 2 + (int)Math.Round(Math.Sin(ang) * (body.Height / 2.0 - 1));
-                using (Pen rp = new Pen(Color.FromArgb(70, 20, 10, 6)))
-                {
-                    g.DrawLine(rp, x1, y1, x2, y2);
-                }
+                g.DrawLine(RidgePen, x1, y1, x2, y2);
             }
             Rectangle inner = new Rectangle(body.X + 5, body.Y + 5, body.Width - 10, body.Height - 10);
             using (LinearGradientBrush lb2 = new LinearGradientBrush(
@@ -434,48 +433,69 @@ namespace MediaAudioExtractor
         }
 
         // ---------------- 喇叭罩 ----------------
+        private static Bitmap _grilleCache;
+        private static Size _grilleSize;
+
         public static void Grille(Graphics g, Rectangle r)
         {
             if (r.Width < 10 || r.Height < 10) { return; }
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
-            int outer = Math.Min(r.Width, r.Height) / 2 - 1;
-            int ring = Math.Max(6, outer / 9);
-            int mesh = outer - ring;
-            using (LinearGradientBrush lb = new LinearGradientBrush(
-                       new Rectangle(cx - outer, cy - outer, outer * 2, outer * 2),
-                       Color.FromArgb(120, 128, 104), Color.FromArgb(44, 50, 38), 55f))
+            if (_grilleCache == null || _grilleSize != r.Size)
             {
-                g.FillEllipse(lb, cx - outer, cy - outer, outer * 2, outer * 2);
+                if (_grilleCache != null) { _grilleCache.Dispose(); }
+                _grilleCache = BakeGrille(r.Size);
+                _grilleSize = r.Size;
             }
-            using (Pen hl = new Pen(Color.FromArgb(120, 200, 204, 170)))
+            g.DrawImageUnscaled(_grilleCache, r.Location);
+        }
+
+        private static Bitmap BakeGrille(Size size)
+        {
+            int w = Math.Max(10, size.Width), h = Math.Max(10, size.Height);
+            Bitmap bmp = new Bitmap(w, h);
+            using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.DrawArc(hl, cx - outer + 1, cy - outer + 1, outer * 2 - 2, outer * 2 - 2, 190, 120);
-            }
-            Rectangle mr = new Rectangle(cx - mesh, cy - mesh, mesh * 2, mesh * 2);
-            using (LinearGradientBrush mb = new LinearGradientBrush(mr,
-                       Color.FromArgb(42, 44, 36), Color.FromArgb(14, 16, 12), 60f))
-            {
-                g.FillEllipse(mb, mr);
-            }
-            for (int rad = 4; rad < mesh - 2; rad += 5)
-            {
-                double step = Math.Max(6.0, 5.0 / Math.Max(0.2, rad / 40.0));
-                for (double a = 0; a < 360; a += step)
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int cx = w / 2, cy = h / 2;
+                int outer = Math.Min(w, h) / 2 - 1;
+                int ring = Math.Max(6, outer / 9);
+                int mesh = outer - ring;
+                using (LinearGradientBrush lb = new LinearGradientBrush(
+                           new Rectangle(cx - outer, cy - outer, outer * 2, outer * 2),
+                           Color.FromArgb(120, 128, 104), Color.FromArgb(44, 50, 38), 55f))
                 {
-                    double rr = a * Math.PI / 180.0;
-                    int x = cx + (int)Math.Round(Math.Cos(rr) * rad);
-                    int y = cy + (int)Math.Round(Math.Sin(rr) * rad);
-                    using (SolidBrush hole = new SolidBrush(Color.FromArgb(220, 8, 10, 8)))
+                    g.FillEllipse(lb, cx - outer, cy - outer, outer * 2, outer * 2);
+                }
+                using (Pen hl = new Pen(Color.FromArgb(120, 200, 204, 170)))
+                {
+                    g.DrawArc(hl, cx - outer + 1, cy - outer + 1, outer * 2 - 2, outer * 2 - 2, 190, 120);
+                }
+                Rectangle mr = new Rectangle(cx - mesh, cy - mesh, mesh * 2, mesh * 2);
+                using (LinearGradientBrush mb = new LinearGradientBrush(mr,
+                           Color.FromArgb(42, 44, 36), Color.FromArgb(14, 16, 12), 60f))
+                {
+                    g.FillEllipse(mb, mr);
+                }
+                using (SolidBrush hole = new SolidBrush(Color.FromArgb(220, 8, 10, 8)))
+                using (Pen rim = new Pen(Color.FromArgb(60, 150, 154, 120)))
+                {
+                    for (int rad = 4; rad < mesh - 2; rad += 5)
                     {
-                        g.FillEllipse(hole, x - 1, y - 1, 2.4f, 2.4f);
+                        double step = Math.Max(6.0, 5.0 / Math.Max(0.2, rad / 40.0));
+                        for (double a = 0; a < 360; a += step)
+                        {
+                            double rr = a * Math.PI / 180.0;
+                            int x = cx + (int)Math.Round(Math.Cos(rr) * rad);
+                            int y = cy + (int)Math.Round(Math.Sin(rr) * rad);
+                            g.FillEllipse(hole, x - 1, y - 1, 2.4f, 2.4f);
+                        }
                     }
                 }
+                using (SolidBrush hub = new SolidBrush(Color.FromArgb(30, 32, 26)))
+                {
+                    g.FillEllipse(hub, cx - ring / 2, cy - ring / 2, ring, ring);
+                }
             }
-            using (SolidBrush hub = new SolidBrush(Color.FromArgb(30, 32, 26)))
-            {
-                g.FillEllipse(hub, cx - ring / 2, cy - ring / 2, ring, ring);
-            }
+            return bmp;
         }
 
         // ---------------- 铭牌 ----------------

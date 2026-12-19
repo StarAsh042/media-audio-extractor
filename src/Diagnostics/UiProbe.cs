@@ -57,6 +57,8 @@ namespace MediaAudioExtractor
             Snapshot(f, "小窗口（滚动） " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
 
             // 尺寸扫描：除最小/最大外，再多覆盖几档常见窗口尺寸
+            KxCanvas canvas = null;
+            foreach (Control top in f.Controls) { canvas = top as KxCanvas; if (canvas != null) { break; } }
             Size[] sweep = new Size[]
             {
                 new Size(1240, 720), new Size(1300, 780), new Size(1400, 860),
@@ -66,8 +68,20 @@ namespace MediaAudioExtractor
             {
                 f.Size = sweep[i];
                 Pump(250);
+                long ms = -1;
+                if (canvas != null)
+                {
+                    using (Bitmap bmp = new Bitmap(Math.Max(1, canvas.Width), Math.Max(1, canvas.Height)))
+                    {
+                        Stopwatch paint = Stopwatch.StartNew();
+                        canvas.DrawToBitmap(bmp, new Rectangle(0, 0, canvas.Width, canvas.Height));
+                        paint.Stop();
+                        ms = paint.ElapsedMilliseconds;
+                    }
+                }
                 Snapshot(f, "扫描 " + sweep[i].Width + " x " + sweep[i].Height +
-                            "（实际 " + f.ClientSize.Width + " x " + f.ClientSize.Height + "）", report);
+                            "（实际 " + f.ClientSize.Width + " x " + f.ClientSize.Height +
+                            "，整帧绘制 " + ms + " ms）", report);
             }
 
             // 缩小后再放大：AutoScroll 的滚动位置不应残留
