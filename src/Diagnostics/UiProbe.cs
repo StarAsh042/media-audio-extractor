@@ -50,6 +50,12 @@ namespace MediaAudioExtractor
             Pump(500);
             Snapshot(f, "最小尺寸 " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
 
+            // 小屏 / 高 DPI：窗口被系统钳制到比设计最小尺寸还小时，应出现滚动条而不是重叠
+            f.MinimumSize = Size.Empty;
+            f.Size = new Size(1000, 680);
+            Pump(500);
+            Snapshot(f, "小窗口（滚动） " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
+
             f.Close();
             Emit(report.ToString(), png);
             return _layoutBad == 0 ? 0 : 1;
@@ -749,7 +755,11 @@ namespace MediaAudioExtractor
         {
             int bad = 0;
             Rectangle r = c.Bounds;
-            bool inside = r.Left >= 0 && r.Top >= 0 && r.Right <= bounds.Width && r.Bottom <= bounds.Height;
+            bool scrollParent = c.Parent is ScrollableControl && ((ScrollableControl)c.Parent).AutoScroll;
+            // 可滚动容器里允许超出可视区（滚动可达），只要求左上角不越界
+            bool inside = scrollParent
+                ? (r.Left >= 0 && r.Top >= 0)
+                : (r.Left >= 0 && r.Top >= 0 && r.Right <= bounds.Width && r.Bottom <= bounds.Height);
             if (!inside) { bad++; }
             string text = c.Text == null ? "" : c.Text.Replace("\r", " ").Replace("\n", " ");
             if (text.Length > 26) { text = text.Substring(0, 26) + "…"; }

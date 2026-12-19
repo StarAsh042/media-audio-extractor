@@ -16,6 +16,7 @@ namespace MediaAudioExtractor
         private KxPanel _wavePanel, _transportPanel, _exportPanel, _patchPanel, _monitorPanel;
         private KxPlate _patchPlate, _monitorPlate;
         private Control[] _rowA, _rowB;
+        private Panel _colLeft, _colCenter, _colRight;
 
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
@@ -40,23 +41,22 @@ namespace MediaAudioExtractor
             Panel root = new Panel();
             root.Dock = DockStyle.Fill;
             root.BackColor = Color.Transparent;
-            root.Padding = new Padding(28, 56, 24, 36);
+            // 内容有最小尺寸；窗口更小时出现滚动条，而不是挤压重叠
+            root.AutoScroll = true;
 
-            int colH = ClientSize.Height - 92;
-            Panel colLeft = MakeColumn(DockStyle.Left, ColLeftW, colH);
-            Panel colRight = MakeColumn(DockStyle.Right, ColRightW, colH);
-            Panel colCenter = MakeColumn(DockStyle.Fill,
-                ClientSize.Width - 52 - ColLeftW - ColRightW, colH);
-            colCenter.Padding = new Padding(12, 0, 12, 0);
+            int colH = Math.Max(720, ClientSize.Height - 92);
+            _colLeft = MakeColumn(ColLeftW, colH);
+            _colRight = MakeColumn(ColRightW, colH);
+            _colCenter = MakeColumn(ClientSize.Width - 52 - ColLeftW - ColRightW, colH);
+            _colCenter.Padding = new Padding(12, 0, 12, 0);
 
-            BuildLeftColumn(colLeft);
-            BuildRightColumn(colRight);
-            BuildCenterColumn(colCenter);
+            BuildLeftColumn(_colLeft);
+            BuildRightColumn(_colRight);
+            BuildCenterColumn(_colCenter);
 
-            // 停靠顺序：Fill 先加，其次 Right，最后 Left（后加的先生效）
-            root.Controls.Add(colCenter);
-            root.Controls.Add(colRight);
-            root.Controls.Add(colLeft);
+            root.Controls.Add(_colCenter);
+            root.Controls.Add(_colRight);
+            root.Controls.Add(_colLeft);
             Controls.Add(root);
 
             // 格式/滤镜联动（控件全部创建后再挂钩）
@@ -75,10 +75,9 @@ namespace MediaAudioExtractor
             LayoutKx9();
         }
 
-        private static Panel MakeColumn(DockStyle dock, int width, int height)
+        private static Panel MakeColumn(int width, int height)
         {
             Panel p = new Panel();
-            p.Dock = dock;
             p.Width = width;
             p.Height = height;
             p.BackColor = Color.Transparent;
@@ -533,6 +532,13 @@ namespace MediaAudioExtractor
         private void LayoutKx9()
         {
             if (_wavePanel == null || _wave == null) { return; }
+
+            // 三列：内容保持最小尺寸，窗口更小时由 root 的 AutoScroll 提供滚动条
+            int colH = Math.Max(720, ClientSize.Height - 92);
+            int centerW = Math.Max(576, ClientSize.Width - 52 - ColLeftW - ColRightW);
+            _colLeft.SetBounds(28, 56, ColLeftW, colH);
+            _colCenter.SetBounds(28 + ColLeftW, 56, centerW, colH);
+            _colRight.SetBounds(28 + ColLeftW + centerW, 56, ColRightW, colH);
 
             // 走纸区
             int pw = _wavePanel.ClientSize.Width;
