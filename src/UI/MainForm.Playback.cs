@@ -172,6 +172,7 @@ namespace MediaAudioExtractor
         private void UpdateTimeLabel()
         {
             _lblTime.Text = Fmt.Clock(_wave.Position) + " / " + Fmt.Clock(_wave.Duration);
+            UpdateVu();
         }
 
         // ---------------- 选区 ----------------

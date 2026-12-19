@@ -58,22 +58,21 @@ jobs:
           if (Test-Path $out) { Get-Content $out -Encoding UTF8 }
           if ($p.ExitCode -ne 0) { throw "selftest --media failed with exit code $($p.ExitCode)" }
 
-      - name: UI layout self-check (light + dark)
+      - name: UI layout self-check
         shell: pwsh
         run: |
           # 本程序是 GUI 子系统程序（csc /target:winexe）。
           # PowerShell 用 & 调用这类程序时既不等待、也不会设置 $LASTEXITCODE，
           # 于是 `$LASTEXITCODE -ne 0` 里 $null -ne 0 恒为真 —— 会导致本步骤
           # 在程序还没跑完时就误判失败。必须用 Start-Process -Wait -PassThru 取退出码。
+          # KX-9 为单主题，不再传 light/dark（参数仅为兼容保留）。
           $exe = Join-Path $PWD 'dist/MediaAudioExtractor.exe'
-          foreach ($theme in @('light', 'dark')) {
-            $png = Join-Path $env:RUNNER_TEMP "ui-$theme.png"
-            $p = Start-Process -FilePath $exe -ArgumentList '--dumpui', $png, $theme -Wait -PassThru
-            $report = "$png.txt"
-            if (Test-Path $report) { Get-Content $report -Encoding UTF8 }
-            if ($p.ExitCode -ne 0) { throw "dumpui ($theme) failed with exit code $($p.ExitCode)" }
-            if (-not (Test-Path $report)) { throw "missing self-check report: $report" }
-          }
+          $png = Join-Path $env:RUNNER_TEMP 'ui.png'
+          $p = Start-Process -FilePath $exe -ArgumentList '--dumpui', $png -Wait -PassThru
+          $report = "$png.txt"
+          if (Test-Path $report) { Get-Content $report -Encoding UTF8 }
+          if ($p.ExitCode -ne 0) { throw "dumpui failed with exit code $($p.ExitCode)" }
+          if (-not (Test-Path $report)) { throw "missing self-check report: $report" }
 
       - name: Theme switch self-check
         shell: pwsh

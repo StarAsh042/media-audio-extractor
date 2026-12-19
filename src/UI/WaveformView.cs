@@ -32,6 +32,8 @@ namespace MediaAudioExtractor
         public double ViewEnd;
         public double PeakStart;      // Peaks 覆盖的时间范围
         public double PeakEnd;
+        /// <summary>true = 线条记录图（CHART），false = 实心包络（WAVEFORM）。</summary>
+        public bool ChartMode;
 
         public event EventHandler SelectionChanged;
         public event EventHandler SeekRequested;
@@ -54,6 +56,7 @@ namespace MediaAudioExtractor
         private const int Grab = 7;
         private const int DragThreshold = 4;   // 超过 4px 才算拖动框选，否则按单击处理
         private Theme _theme = Theme.LightTheme();
+        private readonly Font _stencil = new Font("Consolas", 7.5f);
 
         public WaveformView()
         {
@@ -431,11 +434,39 @@ namespace MediaAudioExtractor
             Rectangle rc = ClientRectangle;
             using (SolidBrush bg = new SolidBrush(BackColor)) { g.FillRectangle(bg, rc); }
 
-            int plotTop = 8;
+            int plotTop = 18;
             int plotBottom = rc.Height - RulerH - 4;
             int w = rc.Width - Pad * 2;
             if (w <= 10 || plotBottom <= plotTop) { return; }
 
+            // 走纸网格 + 打孔边 + 页眉
+            using (Pen grid = new Pen(_theme.Ruler))
+            using (Pen major = new Pen(Color.FromArgb(130, _theme.Ruler)))
+            {
+                for (int x = Pad, i = 0; x <= Pad + w; x += 32, i++)
+                {
+                    g.DrawLine(i % 5 == 0 ? major : grid, x, plotTop, x, plotBottom);
+                }
+                for (int y = plotTop, i = 0; y <= plotBottom; y += 32, i++)
+                {
+                    g.DrawLine(i % 5 == 0 ? major : grid, Pad, y, Pad + w, y);
+                }
+            }
+            using (SolidBrush hole = new SolidBrush(Color.FromArgb(110, 90, 84, 60)))
+            {
+                for (int y = plotTop + 4; y < plotBottom - 2; y += 14)
+                {
+                    g.FillEllipse(hole, 3, y, 4, 4);
+                    g.FillEllipse(hole, rc.Width - 7, y, 4, 4);
+                }
+            }
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(150, _theme.RulerText)))
+            {
+                g.DrawString("KX-9 RECORDER · CH 1", _stencil, hb, Pad + 2, 2);
+                string chart = "CHART 50 mm/s";
+                SizeF csz = g.MeasureString(chart, _stencil);
+                g.DrawString(chart, _stencil, hb, rc.Width - Pad - csz.Width, 2);
+            }
             using (Pen border = new Pen(_theme.Ruler))
             {
                 g.DrawRectangle(border, Pad - 1, plotTop - 1, w + 1, plotBottom - plotTop + 1);
@@ -465,17 +496,56 @@ namespace MediaAudioExtractor
             if (drawnW < 0) { drawnW = 0; }
             if (drawnW > w) { drawnW = w; }
 
-            using (SolidBrush wave = new SolidBrush(_theme.WaveBar))
+            if (ChartMode)
             {
-                for (int x = 0; x < drawnW; x++)
+                // 线条记录图：逐点连线，更像走纸记录仪
+                using (Pen ink = new Pen(_theme.WaveBar, 1.2f))
                 {
-                    double t = ViewStart + (x / (double)w) * Span;
-                    int i = (int)((t - ps) / (pe - ps) * n);
-                    if (i < 0) { i = 0; }
-                    if (i >= n) { i = n - 1; }
-                    int h = (int)Math.Round(Peaks[i] * half);
-                    if (h < 1) { h = 1; }
-                    g.FillRectangle(wave, Pad + x, mid - h, 1, h * 2);
+                    Point prev = Point.Empty;
+                    bool hasPrev = false;
+                    for (int x = 0; x < drawnW; x++)
+                    {
+                        double t = ViewStart + (x / (double)w) * Span;
+                        int i = (int)((t - ps) / (pe - ps) * n);
+                        if (i < 0) { i = 0; }
+                        if (i >= n) { i = n - 1; }
+                        int h = (int)Math.Round(Peaks[i] * half);
+                        if (h < 1) { h = 1; }
+                        Point pt = new Point(Pad + x, mid - h);
+                        if (hasPrev) { g.DrawLine(ink, prev, pt); }
+                        prev = pt;
+                        hasPrev = true;
+                    }
+                }
+            }
+            else
+            {
+                // 实心包络用半透明墨色填充，再描出上下包络线，接近走纸记录仪的墨迹
+                using (SolidBrush wave = new SolidBrush(Color.FromArgb(150, _theme.WaveBar)))
+                using (Pen edge = new Pen(_theme.WaveBar, 1f))
+                {
+                    Point prevTop = Point.Empty, prevBot = Point.Empty;
+                    bool hasPrev = false;
+                    for (int x = 0; x < drawnW; x++)
+                    {
+                        double t = ViewStart + (x / (double)w) * Span;
+                        int i = (int)((t - ps) / (pe - ps) * n);
+                        if (i < 0) { i = 0; }
+                        if (i >= n) { i = n - 1; }
+                        int h = (int)Math.Round(Peaks[i] * half);
+                        if (h < 1) { h = 1; }
+                        g.FillRectangle(wave, Pad + x, mid - h, 1, h * 2);
+                        Point pt = new Point(Pad + x, mid - h);
+                        Point pb = new Point(Pad + x, mid + h);
+                        if (hasPrev)
+                        {
+                            g.DrawLine(edge, prevTop, pt);
+                            g.DrawLine(edge, prevBot, pb);
+                        }
+                        prevTop = pt;
+                        prevBot = pb;
+                        hasPrev = true;
+                    }
                 }
             }
 
@@ -504,9 +574,16 @@ namespace MediaAudioExtractor
                 int a = Math.Max(xs, Pad), b = Math.Min(xe, Pad + w);
                 if (b > a) { g.FillRectangle(sel, a, plotTop, b - a, plotBottom - plotTop); }
             }
-            using (Pen selPen = new Pen(_theme.SelEdge, 2f))
+            // 橙色 TRIM 括号：两端的竖线 + 上下短横
+            using (Pen selPen = new Pen(_theme.SelEdge, 1.6f))
             {
-                g.DrawRectangle(selPen, xs, plotTop, xe - xs, plotBottom - plotTop);
+                g.DrawLine(selPen, xs, plotTop, xs, plotBottom);
+                g.DrawLine(selPen, xe, plotTop, xe, plotBottom);
+                int cap = Math.Min(12, Math.Max(0, (xe - xs) / 2));
+                g.DrawLine(selPen, xs, plotTop, xs + cap, plotTop);
+                g.DrawLine(selPen, xs, plotBottom, xs + cap, plotBottom);
+                g.DrawLine(selPen, xe - cap, plotTop, xe, plotTop);
+                g.DrawLine(selPen, xe - cap, plotBottom, xe, plotBottom);
             }
 
             DrawHandle(g, xs, plotTop, plotBottom, true);
@@ -562,10 +639,11 @@ namespace MediaAudioExtractor
         {
             using (SolidBrush b = new SolidBrush(_theme.Handle))
             {
-                g.FillRectangle(b, x - 3, top, 6, bottom - top);
+                g.FillRectangle(b, x - 1, top, 2, bottom - top);
+                g.FillRectangle(b, x - 4, top, 8, 7);
                 Point[] tri = isStart
-                    ? new Point[] { new Point(x, top), new Point(x + 9, top), new Point(x, top + 9) }
-                    : new Point[] { new Point(x, top), new Point(x - 9, top), new Point(x, top + 9) };
+                    ? new Point[] { new Point(x - 4, top + 7), new Point(x + 4, top + 7), new Point(x, top + 12) }
+                    : new Point[] { new Point(x - 4, top + 7), new Point(x + 4, top + 7), new Point(x, top + 12) };
                 g.FillPolygon(b, tri);
             }
         }

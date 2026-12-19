@@ -57,6 +57,27 @@ namespace MediaAudioExtractor
 
         private TextBox _txtLog;
 
+        // KX-9 自绘部件与背景缓存
+        private KxDisplay _srcDisplay;
+        private Label _lblFileInfo;
+        private Label _lblMeta;
+        private KxDisplay _logDisplay;
+        private KxButton[] _fmtKeys = new KxButton[0];
+        private KxButton _btnRew;
+        private KxButton _btnFwd;
+        private KxButton _btnTabWave;
+        private KxButton _btnTabChart;
+        private KxButton _btnOpenDir;
+        private KxKnob _knobScrub;
+        private KxKnob _knobMonitor;
+        private VuMeter _vuL;
+        private VuMeter _vuR;
+        private KxLamp _lampPhones;
+        private KxLamp _lampPower;
+        private KxLamp _lampSignal;
+        private Bitmap _bgCache;
+        private Size _bgSize;
+
         private readonly Extractor _engine = new Extractor();
         private readonly Player _player = new Player();
         private readonly System.Windows.Forms.Timer _ticker = new System.Windows.Forms.Timer();
@@ -135,346 +156,6 @@ namespace MediaAudioExtractor
             // 组件准备改在窗体显示后启动，避免构造函数阶段就占用线程池/触发早期回调
             _lblDownStatus.Text = "正在准备内置组件（首次运行需解压约 100 MB）…";
             ThreadPool.QueueUserWorkItem(delegate { PrepareTools(); });
-        }
-
-        // ---------------- 界面搭建 ----------------
-        private void BuildUi()
-        {
-            Font uiFont;
-            try { uiFont = new Font("Microsoft YaHei UI", 9F); }
-            catch (Exception) { uiFont = SystemFonts.DefaultFont; }
-
-            SuspendLayout();
-            Text = "视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
-            Font = uiFont;
-            ClientSize = new Size(960, 716);
-            StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(940, 728);
-            BackColor = Color.FromArgb(247, 248, 250);
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
-            catch (Exception) { }
-
-            // ---------- 第 1 步 ----------
-            GroupBox g1 = MakeGroup("第 1 步 · 获取完整音频（粘贴网址，或选择/拖入本地文件）", 12, 10, 936, 128);
-
-            Label l1 = MakeLabel("网址/文件：", 16, 28);
-            _txtUrl = new TextBox();
-            _txtUrl.Location = new Point(100, 25);
-            _txtUrl.Size = new Size(596, 23);
-            _txtUrl.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _btnPaste = MakeButton("粘贴链接/路径", 708, 24, 120, 25, AnchorStyles.Top | AnchorStyles.Right);
-            _btnPaste.Click += OnPaste;
-
-            Label l2 = MakeLabel("音质：", 16, 60);
-            _cmbQuality = new ComboBox();
-            _cmbQuality.Location = new Point(90, 57);
-            _cmbQuality.Size = new Size(160, 23);
-            _cmbQuality.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbQuality.BackColor = Color.White;
-            _cmbQuality.Items.AddRange(new object[]
-            {
-                "最好音质（自动）", "标准（≤128 kbps）", "省流量（≤64 kbps）"
-            });
-            _cmbQuality.SelectedIndex = 0;
-
-            Label l3 = MakeLabel("保存位置：", 262, 60);
-            _txtOut = new TextBox();
-            _txtOut.Location = new Point(336, 57);
-            _txtOut.Size = new Size(360, 23);
-            _txtOut.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _btnBrowse = MakeButton("浏览…", 708, 56, 96, 25, AnchorStyles.Top | AnchorStyles.Right);
-            _btnBrowse.Click += OnBrowse;
-
-            // 操作按钮统一靠右（贴合「确定 / 取消在右下」的习惯），进度条占据左侧剩余空间
-            _btnVideo = MakeButton("下载视频", 588, 89, 110, 28, AnchorStyles.Top | AnchorStyles.Right);
-            _btnVideo.Click += OnDownloadVideo;
-            // 进阶功能：默认藏起来，连按三次「↓」才显示（见 ProcessCmdKey）
-            _btnVideo.Visible = false;
-
-            _btnDownload = MakeButton("① 下载完整音频", 706, 89, 140, 28, AnchorStyles.Top | AnchorStyles.Right);
-            _btnDownload.Font = new Font(uiFont, FontStyle.Bold);
-            _btnDownload.Click += OnDownload;
-
-            _btnCancel = MakeButton("取消", 854, 89, 70, 28, AnchorStyles.Top | AnchorStyles.Right);
-            _btnCancel.Click += OnCancel;
-
-            _barDown = new FlatProgress();
-            _barDown.Location = new Point(90, 94);
-            _barDown.Size = new Size(250, 18);
-            _barDown.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            _lblDownStatus = new Label();
-            _lblDownStatus.Text = "";
-            _lblDownStatus.Location = new Point(348, 91);
-            _lblDownStatus.Size = new Size(230, 20);
-            _lblDownStatus.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _lblDownStatus.Tag = "accent";
-            _lblDownStatus.ForeColor = Color.FromArgb(30, 90, 170);
-
-            g1.Controls.AddRange(new Control[] { l1, _txtUrl, _btnPaste, l2, _cmbQuality,
-                                                 l3, _txtOut, _btnBrowse, _btnVideo, _btnDownload, _btnCancel,
-                                                 _barDown, _lblDownStatus });
-
-            // ---------- 第 2 步 ----------
-            GroupBox g2 = MakeGroup("第 2 步 · 试听与选取片段（波形上拖动左右操作杆）", 12, 146, 936, 330);
-
-            _wave = new WaveformView();
-            _wave.Location = new Point(20, 24);
-            _wave.Size = new Size(896, 180);
-            _wave.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _wave.SelectionChanged += OnWaveSelection;
-            _wave.SeekRequested += OnWaveSeek;
-            _wave.ViewChanged += OnWaveViewChanged;
-            _wave.PositionPreview += delegate(object s, EventArgs e) { UpdateTimeLabel(); };
-
-            _btnPlay = MakeButton("▶ 播放", 20, 212, 92, 30, AnchorStyles.Top | AnchorStyles.Left);
-            _btnPlay.Click += OnPlayPause;
-            _btnStop = MakeButton("■ 停止", 118, 212, 82, 30, AnchorStyles.Top | AnchorStyles.Left);
-            _btnStop.Click += OnStop;
-            _btnAudition = MakeButton("试听选区", 206, 212, 104, 30, AnchorStyles.Top | AnchorStyles.Left);
-            _btnAudition.Click += OnAudition;
-
-            Button btnZoomOut = MakeButton("－ 缩小", 316, 212, 62, 30, AnchorStyles.Top | AnchorStyles.Left);
-            btnZoomOut.Click += OnZoomOut;
-            Button btnZoomIn = MakeButton("＋ 放大", 382, 212, 62, 30, AnchorStyles.Top | AnchorStyles.Left);
-            btnZoomIn.Click += OnZoomIn;
-            Button btnFitAll = MakeButton("全览", 448, 212, 62, 30, AnchorStyles.Top | AnchorStyles.Left);
-            btnFitAll.Click += OnFitAll;
-
-            _lblTime = new Label();
-            _lblTime.Text = "--:--.- / --:--.-";
-            _lblTime.Location = new Point(520, 218);
-            _lblTime.Size = new Size(130, 20);
-
-            _btnMarkStart = MakeButton("起点=播放头", 700, 212, 106, 30, AnchorStyles.Top | AnchorStyles.Right);
-            _btnMarkStart.Click += OnMarkStart;
-            _btnMarkEnd = MakeButton("终点=播放头", 812, 212, 106, 30, AnchorStyles.Top | AnchorStyles.Right);
-            _btnMarkEnd.Click += OnMarkEnd;
-
-            Label l4 = MakeLabel("起始", 20, 256);
-            l4.Size = new Size(38, 22);
-            _numStart = new NumericUpDown();
-            _numStart.Location = new Point(60, 252);
-            _numStart.Size = new Size(84, 23);
-            _numStart.DecimalPlaces = 1;
-            _numStart.Increment = 1;
-            _numStart.Maximum = 100000;
-            _numStart.BackColor = Color.White;
-            _numStart.ValueChanged += OnSelectionNumbers;
-
-            Label l5 = MakeLabel("秒", 148, 256);
-            l5.Size = new Size(22, 22);
-            Label l6 = MakeLabel("结束", 176, 256);
-            l6.Size = new Size(38, 22);
-            _numEnd = new NumericUpDown();
-            _numEnd.Location = new Point(216, 252);
-            _numEnd.Size = new Size(84, 23);
-            _numEnd.DecimalPlaces = 1;
-            _numEnd.Increment = 1;
-            _numEnd.Maximum = 100000;
-            _numEnd.BackColor = Color.White;
-            _numEnd.ValueChanged += OnSelectionNumbers;
-
-            Label l7 = MakeLabel("秒", 304, 256);
-            l7.Size = new Size(22, 22);
-
-            _lblSelLen = new Label();
-            _lblSelLen.Text = "选区时长：0.0 秒";
-            _lblSelLen.Location = new Point(340, 256);
-            _lblSelLen.Size = new Size(170, 22);
-            _lblSelLen.Tag = "accent";
-            _lblSelLen.ForeColor = Color.FromArgb(30, 90, 170);
-
-            _btnSelectAll = MakeButton("全选", 596, 250, 90, 30, AnchorStyles.Top | AnchorStyles.Right);
-            _btnSelectAll.Click += OnSelectAll;
-            Button btnFocus = MakeButton("聚焦选区", 694, 250, 100, 30, AnchorStyles.Top | AnchorStyles.Right);
-            btnFocus.Click += OnFitSelection;
-            Button btnZero = MakeButton("回到开头", 802, 250, 116, 30, AnchorStyles.Top | AnchorStyles.Right);
-            btnZero.Click += OnGoStart;
-
-            g2.Controls.AddRange(new Control[] { _wave, _btnPlay, _btnStop, _btnAudition, btnZoomOut, btnZoomIn,
-                                                 btnFitAll, _lblTime, _btnMarkStart, _btnMarkEnd,
-                                                 l4, _numStart, l5, l6, _numEnd, l7,
-                                                 _lblSelLen, _btnSelectAll, btnFocus, btnZero });
-
-            // ---------- 第 3 步 ----------
-            GroupBox g3 = MakeGroup("第 3 步 · 裁剪并保存选区", 12, 484, 936, 132);
-
-            Label l8 = MakeLabel("输出格式：", 16, 28);
-            l8.Size = new Size(62, 22);
-            _cmbFormat = new ComboBox();
-            _cmbFormat.Location = new Point(80, 25);
-            _cmbFormat.Size = new Size(160, 23);
-            _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbFormat.BackColor = Color.White;
-            _cmbFormat.Items.AddRange(AudioFormats.DisplayNames());
-            _cmbFormat.SelectedIndex = 0;
-
-            Label lBitrate = MakeLabel("码率：", 246, 28);
-            lBitrate.Size = new Size(44, 22);
-            _cmbBitrate = new ComboBox();
-            _cmbBitrate.Location = new Point(292, 25);
-            _cmbBitrate.Size = new Size(86, 23);
-            _cmbBitrate.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbBitrate.BackColor = Color.White;
-
-            Label l9 = MakeLabel("文件名：", 384, 28);
-            l9.Size = new Size(56, 22);
-            _txtName = new TextBox();
-            _txtName.Location = new Point(444, 25);
-            _txtName.Size = new Size(232, 23);
-            _txtName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _txtName.TextChanged += OnNameChanged;
-
-            _btnExport = MakeButton("③ 导出选区", 708, 24, 96, 28, AnchorStyles.Top | AnchorStyles.Right);
-            _btnExport.Font = new Font(uiFont, FontStyle.Bold);
-            _btnExport.Click += OnExport;
-
-            Button btnOpenDir = MakeButton("打开文件夹", 812, 24, 108, 28, AnchorStyles.Top | AnchorStyles.Right);
-            btnOpenDir.Click += OnOpenFolder;
-
-            Label lFilter = MakeLabel("滤镜：", 16, 68);
-            lFilter.Size = new Size(42, 22);
-            Label lFadeIn = MakeLabel("淡入", 60, 68);
-            lFadeIn.Size = new Size(34, 22);
-            _numFadeIn = new NumericUpDown();
-            _numFadeIn.Location = new Point(96, 64);
-            _numFadeIn.Size = new Size(64, 23);
-            _numFadeIn.DecimalPlaces = 1;
-            _numFadeIn.Increment = 0.5m;
-            _numFadeIn.Minimum = 0;
-            _numFadeIn.Maximum = (decimal)ExportOptions.MaxFadeSec;
-            _numFadeIn.BackColor = Color.White;
-            Label lSec1 = MakeLabel("秒", 162, 68);
-            lSec1.Size = new Size(18, 22);
-            Label lFadeOut = MakeLabel("淡出", 184, 68);
-            lFadeOut.Size = new Size(34, 22);
-            _numFadeOut = new NumericUpDown();
-            _numFadeOut.Location = new Point(220, 64);
-            _numFadeOut.Size = new Size(64, 23);
-            _numFadeOut.DecimalPlaces = 1;
-            _numFadeOut.Increment = 0.5m;
-            _numFadeOut.Minimum = 0;
-            _numFadeOut.Maximum = (decimal)ExportOptions.MaxFadeSec;
-            _numFadeOut.BackColor = Color.White;
-            Label lSec2 = MakeLabel("秒", 286, 68);
-            lSec2.Size = new Size(18, 22);
-            Label lGain = MakeLabel("增益", 310, 68);
-            lGain.Size = new Size(34, 22);
-            _numGain = new NumericUpDown();
-            _numGain.Location = new Point(346, 64);
-            _numGain.Size = new Size(70, 23);
-            _numGain.DecimalPlaces = 1;
-            _numGain.Increment = 0.5m;
-            _numGain.Minimum = (decimal)ExportOptions.MinGainDb;
-            _numGain.Maximum = (decimal)ExportOptions.MaxGainDb;
-            _numGain.BackColor = Color.White;
-            Label lDb = MakeLabel("dB", 418, 68);
-            lDb.Size = new Size(22, 22);
-            _chkLowCut = new CheckBox();
-            _chkLowCut.Text = "低切 80Hz";
-            _chkLowCut.Location = new Point(448, 66);
-            _chkLowCut.Size = new Size(98, 22);
-            _chkLowCut.BackColor = Color.Transparent;
-            _chkLoudnorm = new CheckBox();
-            _chkLoudnorm.Text = "响度标准化";
-            _chkLoudnorm.Location = new Point(556, 66);
-            _chkLoudnorm.Size = new Size(126, 22);
-            _chkLoudnorm.BackColor = Color.Transparent;
-
-            _lblExportStatus = new Label();
-            _lblExportStatus.Text = "选区：0.0 ~ 0.0 秒";
-            _lblExportStatus.Location = new Point(16, 96);
-            _lblExportStatus.Size = new Size(896, 22);
-            _lblExportStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _lblExportStatus.Tag = "muted";
-            _lblExportStatus.ForeColor = Color.FromArgb(90, 90, 100);
-            _lblExportStatus.AutoEllipsis = true;
-
-            g3.Controls.AddRange(new Control[] { l8, _cmbFormat, lBitrate, _cmbBitrate, l9, _txtName,
-                                                 _btnExport, btnOpenDir,
-                                                 lFilter, lFadeIn, _numFadeIn, lSec1, lFadeOut, _numFadeOut, lSec2,
-                                                 lGain, _numGain, lDb, _chkLowCut, _chkLoudnorm,
-                                                 _lblExportStatus });
-
-            // 格式联动码率下拉框必须等控件全部创建后再触发；此时不会回调状态刷新
-            PopulateBitrateChoices(0);
-            _cmbFormat.SelectedIndexChanged += OnFormatChanged;
-            _numFadeIn.ValueChanged += OnExportOptionChanged;
-            _numFadeOut.ValueChanged += OnExportOptionChanged;
-            _numGain.ValueChanged += OnExportOptionChanged;
-            _chkLowCut.CheckedChanged += OnExportOptionChanged;
-            _chkLoudnorm.CheckedChanged += OnExportOptionChanged;
-
-            // ---------- 日志 ----------
-            _txtLog = new TextBox();
-            _txtLog.Location = new Point(12, 624);
-            _txtLog.Size = new Size(936, 80);
-            _txtLog.Multiline = true;
-            _txtLog.ReadOnly = true;
-            _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.WordWrap = false;
-            _txtLog.BackColor = Color.White;
-            _txtLog.Tag = "log";
-            _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-
-            Controls.AddRange(new Control[] { g1, g2, g3, _txtLog });
-            // 明确 Tab 顺序：容器按步骤，容器内按操作流
-            g1.TabIndex = 0;
-            g2.TabIndex = 1;
-            g3.TabIndex = 2;
-            _txtLog.TabIndex = 3;
-            _txtLog.TabStop = false;
-            SetTabOrder(g1, new Control[] { _txtUrl, _btnPaste, _cmbQuality, _txtOut, _btnBrowse,
-                                            _btnDownload, _btnVideo, _btnCancel });
-            SetTabOrder(g2, new Control[] { _wave, _btnPlay, _btnStop, _btnAudition,
-                                            btnZoomOut, btnZoomIn, btnFitAll,
-                                            _btnMarkStart, _btnMarkEnd, _numStart, _numEnd,
-                                            _btnSelectAll, btnFocus, btnZero });
-            SetTabOrder(g3, new Control[] { _cmbFormat, _cmbBitrate, _txtName,
-                                            _numFadeIn, _numFadeOut, _numGain, _chkLowCut, _chkLoudnorm,
-                                            _btnExport, btnOpenDir });
-            ResumeLayout(false);
-            PerformLayout();
-        }
-
-        private static void SetTabOrder(Control container, Control[] order)
-        {
-            for (int i = 0; i < order.Length; i++)
-            {
-                order[i].TabIndex = i;
-            }
-        }
-
-        private static GroupBox MakeGroup(string text, int x, int y, int w, int h)
-        {
-            GroupBox g = new GroupBox();
-            g.Text = text;
-            g.Location = new Point(x, y);
-            g.Size = new Size(w, h);
-            g.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            return g;
-        }
-
-        private static Label MakeLabel(string text, int x, int y)
-        {
-            Label l = new Label();
-            l.Text = text;
-            l.Location = new Point(x, y);
-            l.Size = new Size(74, 22);
-            l.TextAlign = ContentAlignment.MiddleLeft;
-            return l;
-        }
-
-        private static Button MakeButton(string text, int x, int y, int w, int h, AnchorStyles anchor)
-        {
-            Button b = new Button();
-            b.Text = text;
-            b.Location = new Point(x, y);
-            b.Size = new Size(w, h);
-            b.Anchor = anchor;
-            b.FlatStyle = FlatStyle.System;
-            return b;
         }
 
         // ---------------- 组件准备 ----------------
@@ -650,7 +331,7 @@ namespace MediaAudioExtractor
             bool play = has && _playerReady;
             bool local = InputIsLocal();
 
-            string want = local ? "① 载入本地文件" : "① 下载完整音频";
+            string want = local ? "① 载入文件" : "① 下载音频";
             if (_btnDownload.Text != want) { _btnDownload.Text = want; }
 
             _txtUrl.Enabled = idle;
@@ -683,6 +364,13 @@ namespace MediaAudioExtractor
             _chkLowCut.Enabled = has && idle;
             _chkLoudnorm.Enabled = has && idle;
             _btnExport.Enabled = has && idle;
+            if (_btnRew != null) { _btnRew.Enabled = has && idle; }
+            if (_btnFwd != null) { _btnFwd.Enabled = has && idle; }
+            if (_fmtKeys != null)
+            {
+                for (int i = 0; i < _fmtKeys.Length; i++) { _fmtKeys[i].Enabled = has && idle; }
+            }
+            UpdateSourceDisplay();
         }
 
         private void SetProgress(FlatProgress bar, int pct)

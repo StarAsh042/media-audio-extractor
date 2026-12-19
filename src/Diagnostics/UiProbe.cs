@@ -28,12 +28,8 @@ namespace MediaAudioExtractor
             Application.SetCompatibleTextRenderingDefault(false);
             _layoutBad = 0;
             string png = OptArg(args, 1);
-            string themeArg = args.Length > 2 ? args[2] : null;
-            if (themeArg == "dark") { Theme.Force = true; }
-            else if (themeArg == "light") { Theme.Force = false; }
             StringBuilder report = new StringBuilder();
-            report.AppendLine("系统主题: " + (Theme.SystemIsDark() ? "深色" : "浅色") +
-                              (Theme.Force.HasValue ? "（自检强制）" : ""));
+            report.AppendLine("主题: KX-9 单主题（固定军机风，不随系统浅色/深色切换）");
 
             MainForm f = new MainForm();
             f.Silent = true;
@@ -46,7 +42,7 @@ namespace MediaAudioExtractor
 
             if (png != null) { Save(f, png, report); }
 
-            f.Size = new Size(1100, 800);
+            f.Size = new Size(f.Width + 100, f.Height + 50);
             Pump(500);
             Snapshot(f, "放大后 " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
 
@@ -561,11 +557,34 @@ namespace MediaAudioExtractor
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string png = OptArg(args, 1);
-            string which = args.Length > 2 ? args[2] : null;
-            if (which == "light") { Theme.Force = false; }
-            if (which == "dark") { Theme.Force = true; }
-
             StringBuilder sb = new StringBuilder();
+            bool ok = true;
+
+            // 1) 单主题：系统深浅色与旧 light|dark 参数都不再影响调色板
+            bool? saved = Theme.Force;
+            Theme.Force = null;
+            Theme baseT = Theme.Current();
+            Theme.Force = false;
+            Theme light = Theme.Current();
+            Theme.Force = true;
+            Theme dark = Theme.Current();
+            Theme.Force = saved;
+            bool single = baseT.FormBack == light.FormBack && light.FormBack == dark.FormBack &&
+                          baseT.WaveBack == dark.WaveBack && baseT.Text == dark.Text;
+            sb.AppendLine("单主题（不随系统/强制参数变化）: " + (single ? "是" : "否"));
+            if (!single) { ok = false; }
+
+            // 2) 对比度（WCAG 2.x 相对亮度）
+            Theme t = Theme.Current();
+            CheckContrast(sb, ref ok, "面板文字 / 卡其面板", t.Text, Kx9.Panel, 4.5);
+            CheckContrast(sb, ref ok, "弱化文字 / 卡其面板", t.Muted, Kx9.Panel, 2.5);
+            CheckContrast(sb, ref ok, "琥珀强调 / 液晶底", t.Accent, Kx9.Display, 4.5);
+            CheckContrast(sb, ref ok, "液晶文字 / 液晶底", Kx9.DisplayText, Kx9.Display, 4.5);
+            CheckContrast(sb, ref ok, "墨线 / 走纸", Kx9.Ink, Kx9.Paper, 4.5);
+            CheckContrast(sb, ref ok, "键帽文字 / 键帽", Kx9.KeyText, Kx9.KeyBack, 4.5);
+            CheckContrast(sb, ref ok, "红键文字 / 红键", Color.FromArgb(255, 240, 220), Kx9.PlayRed, 3.0);
+
+            // 3) 资源完整性：主窗体渲染到内存位图，并确认 KX-9 自绘部件已就位
             MainForm f = new MainForm();
             f.Silent = true;
             f.StartPosition = FormStartPosition.Manual;
@@ -573,31 +592,71 @@ namespace MediaAudioExtractor
             f.ShowInTaskbar = false;
             f.Show();
             Pump(1200);
-
-            bool darkBefore = Theme.SystemIsDark();
-            sb.AppendLine("初始主题: " + (darkBefore ? "深色" : "浅色"));
-            sb.AppendLine("  窗体背景 = " + C(f.BackColor));
-            Control log = FindTagged(f, "log");
-            sb.AppendLine("  日志框背景 = " + (log == null ? "?" : C(log.BackColor)));
-
-            // 翻转并广播，模拟用户在系统设置里切换主题
-            Theme.Force = !darkBefore;
-            IntPtr lp = Marshal.StringToHGlobalUni("ImmersiveColorSet");
-            try { SendMessage(f.Handle, 0x001A, IntPtr.Zero, lp); }
-            finally { Marshal.FreeHGlobal(lp); }
-            Pump(600);
-
-            bool darkAfter = Theme.SystemIsDark();
-            sb.AppendLine("广播后主题: " + (darkAfter ? "深色" : "浅色"));
-            sb.AppendLine("  窗体背景 = " + C(f.BackColor));
-            sb.AppendLine("  日志框背景 = " + (log == null ? "?" : C(log.BackColor)));
-            bool switched = darkBefore != darkAfter && log != null && log.BackColor != Color.White == darkAfter;
-            sb.AppendLine("运行时切换生效: " + (switched ? "是" : "否"));
-
+            int panels = 0, keys = 0, displays = 0;
+            CountKx(f, ref panels, ref keys, ref displays);
+            sb.AppendLine("自绘部件: KxPanel=" + panels + "  KxButton=" + keys + "  KxDisplay=" + displays);
+            if (panels < 3 || keys < 10 || displays < 2)
+            {
+                sb.AppendLine("  !! KX-9 部件数量不足");
+                ok = false;
+            }
+            try
+            {
+                using (Bitmap bmp = new Bitmap(f.Width, f.Height))
+                {
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                    sb.AppendLine("窗体离屏渲染: 成功 " + bmp.Width + " x " + bmp.Height);
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("窗体离屏渲染: 失败 " + ex.Message);
+                ok = false;
+            }
             if (png != null) { Save(f, png, sb); }
             f.Close();
+            sb.AppendLine("主题自检: " + (ok ? "全部通过" : "存在失败项"));
             Emit(sb.ToString(), png);
-            return switched ? 0 : 1;
+            return ok ? 0 : 1;
+        }
+
+        private static void CheckContrast(StringBuilder sb, ref bool ok, string label,
+                                          Color fg, Color bg, double minRatio)
+        {
+            double ratio = Contrast(fg, bg);
+            bool pass = ratio >= minRatio;
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "对比度 {0}: {1:0.00} : 1（要求 ≥ {2:0.0}）{3}",
+                label, ratio, minRatio, pass ? "" : "  !! 不达标"));
+            if (!pass) { ok = false; }
+        }
+
+        /// <summary>WCAG 相对亮度与对比度。</summary>
+        private static double Contrast(Color a, Color b)
+        {
+            double la = Luminance(a), lb = Luminance(b);
+            double hi = Math.Max(la, lb), lo = Math.Min(la, lb);
+            return (hi + 0.05) / (lo + 0.05);
+        }
+
+        private static double Luminance(Color c)
+        {
+            double r = Channel(c.R), g = Channel(c.G), b = Channel(c.B);
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+
+        private static double Channel(int v)
+        {
+            double s = v / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        private static void CountKx(Control root, ref int panels, ref int keys, ref int displays)
+        {
+            if (root is KxPanel) { panels++; }
+            if (root is KxButton) { keys++; }
+            if (root is KxDisplay) { displays++; }
+            foreach (Control c in root.Controls) { CountKx(c, ref panels, ref keys, ref displays); }
         }
 
         private static string C(Color c) { return c.R + "," + c.G + "," + c.B; }
@@ -698,7 +757,7 @@ namespace MediaAudioExtractor
                 c.Parent is GroupBox ? "   └ " : "",
                 c.GetType().Name, text, r.X, r.Y, r.Width, r.Height, c.Enabled, inside ? "yes" : "NO");
             sb.AppendLine();
-            if (c is GroupBox)
+            if (c.Controls.Count > 0 && !(c is UpDownBase) && !(c is ComboBox) && !(c is TextBoxBase))
             {
                 foreach (Control kid in c.Controls)
                 {

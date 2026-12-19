@@ -72,6 +72,7 @@ namespace MediaAudioExtractor
         {
             if (_cmbFormat.SelectedIndex < 0) { return; }
             PopulateBitrateChoices(0);
+            SyncFormatKeys();
             if (_session != null) { UpdateSelectionLabels(); }
             RefreshUiState();
         }

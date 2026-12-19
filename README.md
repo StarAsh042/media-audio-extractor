@@ -3,23 +3,19 @@
 **v1.0.0** ｜ 作者 **StarAsh042** ｜ 许可 **MIT**
 
 > 一个单文件、免安装的 Windows 界面程序：粘贴视频网址（或直接选择本地音频/视频文件）→ 获取整段音频 → 在波形上拖动操作杆试听选取起止 → 裁剪导出。
-> 内置 yt-dlp 与 ffmpeg，不依赖 Python / Node / 系统 PATH；界面明暗**跟随系统主题**。
+> 内置 yt-dlp 与 ffmpeg，不依赖 Python / Node / 系统 PATH；界面为固定的 **KX-9 野战走纸记录仪** 军机风格（单主题，不跟随系统明暗）。
 >
 > A single-file, portable Windows GUI tool: paste a video URL (or open a local audio/video file),
 > fetch the full audio track, pick a start/end range by dragging handles on the waveform, then export the clip.
-> yt-dlp and ffmpeg are embedded — no Python/Node required. The UI follows the system light/dark theme.
+> yt-dlp and ffmpeg are embedded — no Python/Node required. The UI uses a fixed KX-9 field chart recorder theme.
 
 ---
 
 ## 界面
 
-深色（跟随系统）：
+KX-9 单主题（固定军机风，不跟随系统明暗）：
 
-![深色主题](docs/images/screenshot-dark.png)
-
-浅色：
-
-![浅色主题](docs/images/screenshot-light.png)
+![KX-9 界面](docs/images/screenshot-kx9.png)
 
 ## 功能
 
@@ -37,7 +33,7 @@
 - **音质可选**：最好音质（自动）/ 标准（≤128 kbps）/ 省流量（≤64 kbps）
 - **输出格式与码率**：`mp3`（128 / 192 / 320 kbps，默认 192）、`m4a`（128 / 192 / 256 kbps，默认 192）、`wav` 与 `flac`（无损，无码率）、`opus`（64 / 96 / 128 / 160 kbps，默认 128）；码率下拉随格式自动启用/禁用。`m4a` 仅在源为 `.m4a/.mp4/.aac` 且未启用滤镜时直通复制（不转码），其余情况重编码为 AAC
 - **滤镜**：低切（高通 80 Hz）、音量增益（−24 ~ +24 dB）、响度标准化（单遍 −16 LUFS / TP −1.5 / LRA 11，输出 48 kHz）、淡入 / 淡出（0 ~ 30 秒，不超过选区时长）；顺序固定为 `低切 → 增益 → 响度标准化 → 淡入 → 淡出`，滤镜与全部格式可组合，启用滤镜会强制 `m4a` 重编码为 AAC
-- **明暗跟随系统**：读取系统设置并在 `WM_SETTINGCHANGE` 时实时切换，深色下标题栏一并变深
+- **KX-9 单主题界面**：固定暗调军机风（卡其搪瓷面板、拉丝铝框、胶木旋钮、走纸波形、VU 表），不随系统浅色/深色切换；静态材质由 GDI+ 程序化绘制并缓存，波形 / 表针 / 指示灯实时绘制
 - **中文友好**：中文标题、中文/含空格路径都不会出错（内部临时文件全部走 ASCII 路径）
 - **1000+ 站点**：由 yt-dlp 提供解析能力（B 站 / YouTube 等）
 - **命令行模式**：便于批量与脚本调用，见下文
@@ -177,8 +173,9 @@ powershell -ExecutionPolicy Bypass -File build.ps1
    而不是干等到解码结束。放大时只读取可视区间重算，兼顾细节与流畅度。
 4. **裁剪与滤镜**：ffmpeg `-ss/-t` 裁剪后按需应用滤镜链（`highpass` 80 Hz → `volume` → `loudnorm` −16 LUFS → `afade` in → `afade` out；响度标准化时输出 48 kHz）。
    编码：mp3 用 `libmp3lame`，m4a 在源为 `.m4a/.mp4/.aac` 且无滤镜时 `-c:a copy` 直通、否则 AAC，wav 用 `pcm_s16le`，flac 用 `flac`，opus 用 `libopus`。
-5. **主题**：读取 `HKCU\...\Themes\Personalize\AppsUseLightTheme`，并监听 `WM_SETTINGCHANGE (ImmersiveColorSet)`
-   实时切换；深色模式用 `DwmSetWindowAttribute` 把标题栏一并变深；进度条为自绘控件以保证配色一致。
+5. **界面**：KX-9 单主题（固定军机风，不跟随系统明暗）。面板 / 机壳 / 键帽 / 旋钮 / 喇叭罩等静态材质由 GDI+
+   程序化绘制并缓存为位图（零外部资源、零第三方依赖）；波形、VU 表针、指示灯、时间窗等动态元素实时绘制；
+   标题栏用 `DwmSetWindowAttribute` 固定为深色。
 
 ## 项目结构
 
@@ -214,8 +211,8 @@ media-audio-extractor/
 ```powershell
 MediaAudioExtractor.exe --selftest [--selftest-out 报告.txt]     # 纯逻辑用例（不依赖内置组件/网络）
 MediaAudioExtractor.exe --selftest --media                      # 追加媒体链路用例（需内置 ffmpeg，不联网）
-MediaAudioExtractor.exe --dumpui  shot.png [light|dark]   # 离屏渲染界面并校验控件越界/重叠
-MediaAudioExtractor.exe --themetest shot.png [light|dark] # 模拟系统主题广播，验证运行时切换
+MediaAudioExtractor.exe --dumpui  shot.png [light|dark]   # 离屏渲染并校验控件越界/重叠（主题参数仅为兼容保留）
+MediaAudioExtractor.exe --themetest shot.png              # 校验单主题一致性、文字对比度与自绘部件完整性
 MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark] [第二个来源]
                                                           # 自动点击：载入 → 播放 → 缩放 → 平移 → 选区 → 导出
                                                           # 「平移」一步会输出 耗时/步 与 包络重算次数，
@@ -226,7 +223,7 @@ MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark]
 
 「来源」既可以是网址，也可以是本地文件路径（自检全程无需外网，可配合本地 HTTP 服务使用）。
 
-CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest`（纯逻辑）、`--dumpui`（浅色与深色）、`--themetest`；
+CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest`（纯逻辑）、`--dumpui`、`--themetest`；
 `--selftest --media` 只在非 PR 的 push / 手动触发时运行（PR 来自不可信分支，只下载校验内置组件、不执行它们）。
 任一步失败都会把报告与截图作为 artifact 上传。
 
