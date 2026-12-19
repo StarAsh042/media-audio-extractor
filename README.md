@@ -35,7 +35,8 @@
 - **可试听**：播放 / 暂停 / 继续 / 停止 / **只播放当前选区**；暂停中定位不会自动恢复播放，继续时从新位置起播；试听**直接播放原文件**（WAV 走系统 MCI，m4a / mp3 等走「内置 ffmpeg + waveOut」），无需第三方音频库
 - **快捷键**：空格播放/暂停/继续，←/→ 移动播放头，I/O 设选区起止，+/-/0/F 缩放与聚焦（详见下文）
 - **音质可选**：最好音质（自动）/ 标准（≤128 kbps）/ 省流量（≤64 kbps）
-- **输出格式**：mp3（192 kbps）/ m4a（原始音质直通，不转码）/ wav（无损）
+- **输出格式与码率**：`mp3`（128 / 192 / 320 kbps，默认 192）、`m4a`（128 / 192 / 256 kbps，默认 192）、`wav` 与 `flac`（无损，无码率）、`opus`（64 / 96 / 128 / 160 kbps，默认 128）；码率下拉随格式自动启用/禁用。`m4a` 仅在源为 `.m4a/.mp4/.aac` 且未启用滤镜时直通复制（不转码），其余情况重编码为 AAC
+- **滤镜**：低切（高通 80 Hz）、音量增益（−24 ~ +24 dB）、响度标准化（单遍 −16 LUFS / TP −1.5 / LRA 11，输出 48 kHz）、淡入 / 淡出（0 ~ 30 秒，不超过选区时长）；顺序固定为 `低切 → 增益 → 响度标准化 → 淡入 → 淡出`，滤镜与全部格式可组合，启用滤镜会强制 `m4a` 重编码为 AAC
 - **明暗跟随系统**：读取系统设置并在 `WM_SETTINGCHANGE` 时实时切换，深色下标题栏一并变深
 - **中文友好**：中文标题、中文/含空格路径都不会出错（内部临时文件全部走 ASCII 路径）
 - **1000+ 站点**：由 yt-dlp 提供解析能力（B 站 / YouTube 等）
@@ -113,26 +114,32 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 ### 第 3 步 · 裁剪并保存选区
 
-选择输出格式与文件名（默认自动带标题与起止秒数）→ 点「③ 导出选区」；
-「打开文件夹」可直接定位到成品。文件名示例：
+选择输出格式与码率、文件名（默认自动带标题与起止秒数），按需设置滤镜（低切 80 Hz、增益、响度标准化、淡入/淡出秒数），再点「③ 导出选区」；
+「打开文件夹」可直接定位到成品。导出进行中格式/滤镜/码率等编辑控件会暂时禁用。文件名示例：
 
 ```
 胖东来也能Asmr…晚安！_46s-93s.mp3      # 默认选区 = 总时长的中间三分之一
 胖东来也能Asmr…晚安！_60s-68s.m4a
-胖东来也能Asmr…晚安！_完整音频.m4a
+胖东来也能Asmr…晚安！_完整音频.flac
 ```
+
+> `m4a` 源为 `.m4a/.mp4/.aac` 且所有滤镜关闭时直接复制音频流（速度快且无损）；开启任一滤镜时自动改为 AAC 重编码，状态标签会注明「直通」或「重编码 AAC」。
+> 淡入、淡出各自不得大于选区时长，且两者之和不得超过选区时长；超出或码率不在该格式档位内时会给出提示（命令行返回退出码 2）。
 
 ## 命令行模式
 
 ```powershell
 # 一次性下载并裁剪片段（快速通道：只下载所需的那几秒）
-视频音频提取器.exe --cli --url <网址> --out <目录> [--start 0] [--dur 15] [--format mp3|m4a|wav] [--no-section]
+视频音频提取器.exe --cli --url <网址> --out <目录> [--start 0] [--dur 15] [--format mp3] [--no-section]
+        [--format mp3|m4a|wav|flac|opus] [--bitrate <kbps>]
+        [--fade-in <秒>] [--fade-out <秒>] [--gain-db <dB>] [--lowcut 80] [--loudnorm]
 
 # 只下载完整音频（对应第 1 步）
 视频音频提取器.exe --cli --full --url <网址> --out <目录> [--quality best|std|low]
 
 # 从本地文件裁剪（对应第 3 步）
 视频音频提取器.exe --cli --cut <本地文件> --out <目录> [--start 0] [--end 15] [--format mp3] [--name 名称]
+        [--bitrate <kbps>] [--fade-in <秒>] [--fade-out <秒>] [--gain-db <dB>] [--lowcut 80] [--loudnorm]
 
 # 其它工具
 视频音频提取器.exe --cli --preview <本地文件> --wav <输出.wav> [--rate 44100]
@@ -145,8 +152,14 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `--dur` | 省略或为 `0` 表示整段音频 |
 | `--no-section` | 不使用「只下载所需片段」的快速通道，改为整段下载后再裁剪（少数站点/网络下更稳） |
 | `--quality` | `best` / `std` / `low`，仅 `--full` 使用 |
+| `--format` | `mp3`（默认）/ `m4a` / `wav` / `flac` / `opus`；未知格式报错（退出码 2） |
+| `--bitrate` | 仅用于 `--cut` 与一次性 `--url` 模式；必须为所选格式的档位：mp3 128/192/320、m4a 128/192/256、opus 64/96/128/160；wav/flac 不支持 |
+| `--fade-in` / `--fade-out` | 淡入 / 淡出秒数（0 ~ 30，默认 0）；各自不得大于选区时长且两者之和不超过选区时长 |
+| `--gain-db` | 音量增益（−24 ~ +24 dB，默认 0） |
+| `--lowcut` | 低切高通：`80`（Hz）开启，`0` 或省略关闭 |
+| `--loudnorm` | 无值开关；开启单遍响度标准化（−16 LUFS / TP −1.5 / LRA 11），输出 48 kHz |
 
-退出码：`0` 成功，`1` 失败，`2` 参数错误。
+退出码：`0` 成功，`1` 运行失败，`2` 参数错误或导出参数校验失败（未知格式、码率档位不匹配、滤镜超范围、淡入淡出超过选区时长等）。
 
 ## 工作原理
 
@@ -162,7 +175,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 3. **波形**：解码时**顺带**算包络 —— 一次 ffmpeg 调用同时把 PCM 写到管道（供边解码边画）和写成 WAV
    （供放大时按区间快速读取）。因此波形是**渐进**出现的：长音频实测 0.5 秒内就能看到波形开始生长，
    而不是干等到解码结束。放大时只读取可视区间重算，兼顾细节与流畅度。
-4. **裁剪**：ffmpeg `-ss/-t`；mp3 用 libmp3lame，m4a 优先 `-c:a copy` 直通，wav 用 pcm_s16le。
+4. **裁剪与滤镜**：ffmpeg `-ss/-t` 裁剪后按需应用滤镜链（`highpass` 80 Hz → `volume` → `loudnorm` −16 LUFS → `afade` in → `afade` out；响度标准化时输出 48 kHz）。
+   编码：mp3 用 `libmp3lame`，m4a 在源为 `.m4a/.mp4/.aac` 且无滤镜时 `-c:a copy` 直通、否则 AAC，wav 用 `pcm_s16le`，flac 用 `flac`，opus 用 `libopus`。
 5. **主题**：读取 `HKCU\...\Themes\Personalize\AppsUseLightTheme`，并监听 `WM_SETTINGCHANGE (ImmersiveColorSet)`
    实时切换；深色模式用 `DwmSetWindowAttribute` 把标题栏一并变深；进度条为自绘控件以保证配色一致。
 
@@ -171,7 +185,13 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 media-audio-extractor/
 ├── src/
-│   └── MediaAudioExtractor.cs     # 全部源码（GUI + CLI + 播放器 + 波形控件）
+│   ├── Core/                      # 纯逻辑：格式/导出选项/命名/来源校验/格式化/手势/命令行转义
+│   ├── Extractor/                 # 下载与导出引擎、ffmpeg 参数、波形峰值读取、工作区、内置组件
+│   ├── Media/                     # 播放器门面、MCI（WAV）、waveOut + ffmpeg（mp3/m4a/…）
+│   ├── UI/                        # 主窗体（布局/导出/播放/任务）、波形控件、主题、进度条
+│   ├── Diagnostics/               # 自检：SelfTest（--selftest）、UiProbe（--dumpui/--uiauto/--themetest）
+│   ├── Cli.cs / Program.cs        # 命令行入口与模式分发
+│   └── AssemblyInfo.cs
 ├── assets/
 │   ├── app.manifest               # DPI 感知 / 权限 / 兼容性声明
 │   ├── icon.ico                   # 程序图标（多尺寸）
@@ -192,6 +212,8 @@ media-audio-extractor/
 程序内置了无人值守自检，便于在 CI 或改动后快速回归：
 
 ```powershell
+MediaAudioExtractor.exe --selftest [--selftest-out 报告.txt]     # 纯逻辑用例（不依赖内置组件/网络）
+MediaAudioExtractor.exe --selftest --media                      # 追加媒体链路用例（需内置 ffmpeg，不联网）
 MediaAudioExtractor.exe --dumpui  shot.png [light|dark]   # 离屏渲染界面并校验控件越界/重叠
 MediaAudioExtractor.exe --themetest shot.png [light|dark] # 模拟系统主题广播，验证运行时切换
 MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark] [第二个来源]
@@ -208,7 +230,7 @@ MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark]
 
 - 需要系统安装 .NET Framework 4.x（Windows 10 / 11 默认自带）。
 - 载入会生成一份临时 WAV 作为**波形缓存**（约 5 MB/分钟，超长音频自动降到 22.05 kHz），存放于 `%LOCALAPPDATA%\MediaAudioExtractor\work`，下次载入时自动清理。它只用于按区间快速读取波形，**试听不经过它**。
-- 试听为「原文件直出」，但 m4a / mp3 等走 ffmpeg 实时解码为 44.1 kHz 单声道再输出；**导出文件仍是原始质量**（m4a 直通不受影响）。
+- 试听为「原文件直出」，但 m4a / mp3 等走 ffmpeg 实时解码为 44.1 kHz 单声道再输出；**导出文件按所选格式/码率编码**（m4a 在源兼容且无滤镜时直通复制，启用任一滤镜会强制重编码为 AAC；wav/flac 保持无损）。
 - 1080P 及以上画质需要 B 站大会员，但音轨匿名即可获取，不影响本工具使用；「下载视频」选「标准 / 最好」时若账号无大会员，yt-dlp 会自动退到可下载的最高档（匿名通常为 720p）。
 - 「下载视频」只支持网址（含裸 BV / av 号）；本地文件请走「① 下载完整音频」载入后裁剪。
 - 需要登录才能访问的内容请在浏览器中确认可播放；本工具暂不支持传入 Cookie。

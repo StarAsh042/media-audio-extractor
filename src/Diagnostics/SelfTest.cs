@@ -292,6 +292,216 @@ namespace MediaAudioExtractor
                 Eq("01:05", WaveformView.TickLabel(65, 10), "整秒标签");
             });
 
+            // ---------------- 纯逻辑：格式表 / 导出参数校验 ----------------
+            RunCase(report, "AudioFormats 统一格式表", delegate
+            {
+                True(AudioFormats.All.Length == 5, "5 种格式");
+                True(ReferenceEquals(AudioFormats.Find("MP3"), AudioFormats.All[0]), "大小写不敏感查找");
+                True(ReferenceEquals(AudioFormats.Find("  flac "), AudioFormats.All[3]), "首尾空白与精确匹配");
+                True(AudioFormats.Find("aac") == null, "不再模糊匹配 aac 前缀");
+                True(AudioFormats.Find("wavx") == null, "不再模糊匹配 wav 前缀");
+                bool threw = false;
+                try { AudioFormats.Require("ogg"); }
+                catch (ArgumentException) { threw = true; }
+                True(threw, "未知格式 Require 抛 ArgumentException");
+                Eq("128 / 192 / 320", AudioFormats.All[0].BitrateChoices(), "mp3 码率选项");
+                Eq("128 / 192 / 256", AudioFormats.All[1].BitrateChoices(), "m4a 码率选项");
+                True(!AudioFormats.All[2].HasBitrate, "wav 无码率");
+                True(!AudioFormats.All[3].HasBitrate, "flac 无码率");
+                Eq("64 / 96 / 128 / 160", AudioFormats.All[4].BitrateChoices(), "opus 码率选项");
+                Eq("128", AudioFormats.All[4].DefaultBitrate.ToString(), "opus 默认 128");
+                Eq("mp3（有损 MP3）", AudioFormats.DisplayNames()[0], "界面显示名");
+                True(AudioFormats.UnknownFormatMessage("ogg").Contains("不支持的输出格式"), "未知格式提示明确");
+            });
+
+            RunCase(report, "ExportOptions 校验与描述", delegate
+            {
+                ExportOptions mp3 = ExportOptions.Defaults("mp3");
+                Eq("mp3", mp3.Format, "默认格式");
+                Eq(192, mp3.BitrateKbps, "mp3 默认码率");
+                Eq(192, mp3.EffectiveBitrateKbps, "有效码率");
+                True(mp3.UsesBitrate && !mp3.HasFilters, "默认无滤镜");
+                mp3.BitrateKbps = 320;
+                True(mp3.Validate(5) == null, "mp3 320 有效");
+                mp3.BitrateKbps = 256;
+                True(mp3.Validate(5) != null, "mp3 256 拒绝");
+
+                ExportOptions m4a = ExportOptions.Defaults("m4a");
+                Eq(192, m4a.EffectiveBitrateKbps, "m4a 默认 192");
+                m4a.BitrateKbps = 256;
+                True(m4a.Validate(5) == null, "m4a 256 有效");
+                m4a.BitrateKbps = 320;
+                True(m4a.Validate(5) != null, "m4a 320 拒绝");
+
+                ExportOptions wav = ExportOptions.Defaults("wav");
+                True(!wav.UsesBitrate && wav.BitrateKbps == 0, "wav 无码率");
+                Eq(0, wav.EffectiveBitrateKbps, "wav 有效码率 0");
+                wav.BitrateKbps = 192;
+                True(wav.Validate(5) != null, "wav 设置码率拒绝");
+
+                ExportOptions flac = ExportOptions.Defaults("flac");
+                True(flac.Validate(5) == null && flac.EffectiveBitrateKbps == 0, "flac 无损有效");
+
+                ExportOptions opus = ExportOptions.Defaults("opus");
+                Eq(128, opus.EffectiveBitrateKbps, "opus 默认 128");
+                opus.BitrateKbps = 160;
+                True(opus.Validate(5) == null, "opus 160 有效");
+                opus.BitrateKbps = 192;
+                True(opus.Validate(5) != null, "opus 192 拒绝");
+
+                ExportOptions bad = ExportOptions.Defaults("ogg");
+                True(bad.Validate(5) != null && bad.Validate(5).Contains("不支持的输出格式"), "未知格式拒绝");
+
+                ExportOptions gain = ExportOptions.Defaults("mp3");
+                gain.GainDb = 24;
+                True(gain.Validate(5) == null, "增益 +24 边界");
+                gain.GainDb = -24;
+                True(gain.Validate(5) == null, "增益 -24 边界");
+                gain.GainDb = 24.1;
+                True(gain.Validate(5) != null, "增益超上限拒绝");
+                gain.GainDb = double.NaN;
+                True(gain.Validate(5) != null, "增益 NaN 拒绝");
+                gain.GainDb = double.PositiveInfinity;
+                True(gain.Validate(5) != null, "增益 Infinity 拒绝");
+
+                ExportOptions fade = ExportOptions.Defaults("mp3");
+                fade.FadeInSec = 2;
+                fade.FadeOutSec = 3;
+                True(fade.Validate(5) == null, "淡入+淡出=时长 边界有效");
+                True(fade.Validate(4.9) != null, "淡入+淡出超过时长拒绝");
+                fade.FadeInSec = 30;
+                fade.FadeOutSec = 0;
+                True(fade.Validate(30) == null, "淡入 30 秒边界有效");
+                True(fade.Validate(29.9) != null, "淡入超过时长拒绝");
+                fade.FadeInSec = 30.1;
+                True(fade.Validate(60) != null, "淡入超过 30 秒拒绝");
+                fade.FadeInSec = -0.1;
+                fade.FadeOutSec = 0;
+                True(fade.Validate(5) != null, "淡入负数拒绝");
+                fade.FadeInSec = 0;
+                fade.FadeOutSec = 30.1;
+                True(fade.Validate(60) != null, "淡出超过 30 秒拒绝");
+                fade.FadeOutSec = -1;
+                True(fade.Validate(60) != null, "淡出负数拒绝");
+
+                ExportOptions all = ExportOptions.Defaults("m4a");
+                all.LowCut = true;
+                all.GainDb = 3;
+                all.Loudnorm = true;
+                all.FadeInSec = 1.5;
+                all.FadeOutSec = 2;
+                True(all.HasFilters, "任一滤镜启用");
+                Eq("低切 80Hz / 增益 +3 dB / 响度标准化 -16 LUFS / 淡入 1.5 秒 / 淡出 2 秒",
+                   all.DescribeFilters(), "滤镜摘要");
+                Eq("无", ExportOptions.Defaults("mp3").DescribeFilters(), "无滤镜摘要");
+            });
+
+            // ---------------- 纯逻辑：FfmpegArgs 组合 ----------------
+            RunCase(report, "FfmpegArgs 格式/码率矩阵", delegate
+            {
+                string dst = "C:\\out\\clip.bin";
+                ExportOptions mp3 = ExportOptions.Defaults("mp3");
+                string a = FfmpegArgs.Build("C:\\in\\a.wav", dst, mp3, 1, 2, 2);
+                True(a.Contains("-c:a libmp3lame -b:a 192k"), "mp3 默认 192k");
+                True(!a.Contains("-ar 48000") && !a.Contains("-af "), "无滤镜不重采样");
+                mp3.BitrateKbps = 128;
+                True(FfmpegArgs.Build("a.wav", dst, mp3, 0, 2, 2).Contains("-b:a 128k"), "mp3 128k");
+                mp3.BitrateKbps = 320;
+                True(FfmpegArgs.Build("a.wav", dst, mp3, 0, 2, 2).Contains("-b:a 320k"), "mp3 320k");
+
+                ExportOptions wav = ExportOptions.Defaults("wav");
+                string w = FfmpegArgs.Build("a.wav", dst, wav, 0, 2, 2);
+                True(w.Contains("-c:a pcm_s16le") && !w.Contains("-b:a"), "wav 无损 PCM 无码率");
+                ExportOptions flac = ExportOptions.Defaults("flac");
+                string fl = FfmpegArgs.Build("a.wav", dst, flac, 0, 2, 2);
+                True(fl.Contains("-c:a flac") && !fl.Contains("-b:a"), "flac 无损无码率");
+                ExportOptions opus = ExportOptions.Defaults("opus");
+                True(FfmpegArgs.Build("a.wav", dst, opus, 0, 2, 2).Contains("-c:a libopus -b:a 128k"), "opus 默认 128k");
+                opus.BitrateKbps = 64;
+                True(FfmpegArgs.Build("a.wav", dst, opus, 0, 2, 2).Contains("-b:a 64k"), "opus 64k");
+                opus.BitrateKbps = 160;
+                True(FfmpegArgs.Build("a.wav", dst, opus, 0, 2, 2).Contains("-b:a 160k"), "opus 160k");
+
+                ExportOptions m4a = ExportOptions.Defaults("m4a");
+                True(FfmpegArgs.UsesM4aCopy("C:\\in\\song.m4a", m4a), ".m4a 无滤镜可直通");
+                True(FfmpegArgs.Build("C:\\in\\song.M4A", dst, m4a, 0, 2, 2).Contains("-c:a copy"), ".M4A 大小写直通");
+                True(FfmpegArgs.UsesM4aCopy("song.mp4", m4a), ".mp4 无滤镜可直通");
+                True(FfmpegArgs.Build("song.mp4", dst, m4a, 0, 2, 2).Contains("-c:a copy"), ".mp4 直通参数");
+                True(FfmpegArgs.UsesM4aCopy("song.aac", m4a), ".aac 无滤镜可直通");
+                True(FfmpegArgs.Build("song.aac", dst, m4a, 0, 2, 2).Contains("-c:a copy"), ".aac 直通参数");
+                True(!FfmpegArgs.UsesM4aCopy("song.mp3", m4a), ".mp3 不可直通");
+                string wa = FfmpegArgs.Build("song.wav", dst, m4a, 0, 2, 2);
+                True(wa.Contains("-c:a aac -b:a 192k") && !wa.Contains("-c:a copy"), "不兼容源转 AAC");
+                m4a.BitrateKbps = 128;
+                True(FfmpegArgs.Build("song.mp3", dst, m4a, 0, 2, 2).Contains("-b:a 128k"), "m4a 128k");
+                m4a.BitrateKbps = 256;
+                True(FfmpegArgs.Build("song.mp3", dst, m4a, 0, 2, 2).Contains("-b:a 256k"), "m4a 256k");
+
+                // 任一滤镜都必须取消 m4a 直通
+                m4a.BitrateKbps = 192;
+                ExportOptions low = ExportOptions.Defaults("m4a"); low.LowCut = true;
+                ExportOptions vol = ExportOptions.Defaults("m4a"); vol.GainDb = 3;
+                ExportOptions loud = ExportOptions.Defaults("m4a"); loud.Loudnorm = true;
+                ExportOptions fin = ExportOptions.Defaults("m4a"); fin.FadeInSec = 1;
+                ExportOptions fout = ExportOptions.Defaults("m4a"); fout.FadeOutSec = 1;
+                ExportOptions[] fs = new ExportOptions[] { low, vol, loud, fin, fout };
+                for (int i = 0; i < fs.Length; i++)
+                {
+                    True(!FfmpegArgs.UsesM4aCopy("song.m4a", fs[i]), "有滤镜取消直通 #" + i);
+                    string fa = FfmpegArgs.Build("song.m4a", dst, fs[i], 0, 2, 2);
+                    True(fa.Contains("-c:a aac -b:a 192k") && !fa.Contains("-c:a copy"), "有滤镜转 AAC #" + i);
+                }
+                True(loud.FadeInSec == 0 && FfmpegArgs.Build("song.m4a", dst, loud, 0, 2, 2).Contains("-ar 48000"),
+                     "loudnorm 重采样 48k");
+                True(low.LowCut && !FfmpegArgs.Build("song.m4a", dst, low, 0, 2, 2).Contains("-ar 48000"),
+                     "非 loudnorm 不额外重采样");
+
+                // 校验失败时 Build 抛 ArgumentException
+                ExportOptions bad = ExportOptions.Defaults("mp3");
+                bad.BitrateKbps = 256;
+                bool threw = false;
+                try { FfmpegArgs.Build("a.wav", dst, bad, 0, 2, 2); }
+                catch (ArgumentException) { threw = true; }
+                True(threw, "非法码率抛异常");
+                ExportOptions badFade = ExportOptions.Defaults("mp3");
+                badFade.FadeInSec = 1.5;
+                badFade.FadeOutSec = 1.5;
+                threw = false;
+                try { FfmpegArgs.Build("a.wav", dst, badFade, 0, 2, 2); }
+                catch (ArgumentException) { threw = true; }
+                True(threw, "淡入淡出超选区抛异常");
+            });
+
+            RunCase(report, "FfmpegArgs 滤镜链顺序与淡出时间", delegate
+            {
+                ExportOptions all = ExportOptions.Defaults("mp3");
+                all.BitrateKbps = 320;
+                all.LowCut = true;
+                all.GainDb = 3;
+                all.Loudnorm = true;
+                all.FadeInSec = 1.5;
+                all.FadeOutSec = 2.5;
+                string ffargs = FfmpegArgs.Build("C:\\music\\a b.wav", "C:\\out\\x.mp3", all, 10, 12, 12);
+                string expect =
+                    "-hide_banner -loglevel error -nostdin -y -ss 10 -t 12 " +
+                    "-i \"C:\\music\\a b.wav\" -vn " +
+                    "-af \"highpass=f=80,volume=3dB,loudnorm=I=-16:TP=-1.5:LRA=11," +
+                    "afade=t=in:st=0:d=1.5,afade=t=out:st=9.5:d=2.5\" " +
+                    "-c:a libmp3lame -b:a 320k -ar 48000 \"C:\\out\\x.mp3\"";
+                Eq(expect, ffargs, "固定滤镜链顺序与参数");
+
+                ExportOptions one = ExportOptions.Defaults("mp3");
+                one.GainDb = -6;
+                string g = FfmpegArgs.Build("a.wav", "b.mp3", one, null, null, 10);
+                Eq("-hide_banner -loglevel error -nostdin -y -i \"a.wav\" -vn " +
+                   "-af \"volume=-6dB\" -c:a libmp3lame -b:a 192k \"b.mp3\"", g, "无裁剪 + 负增益");
+
+                ExportOptions fo = ExportOptions.Defaults("mp3");
+                fo.FadeOutSec = 2.5;
+                string f = FfmpegArgs.Build("a.wav", "b.mp3", fo, 0, 10, 10);
+                True(f.Contains("-af \"afade=t=out:st=7.5:d=2.5\""), "淡出起点 = 时长 - 淡出: " + f);
+            });
+
             // ---------------- 纯逻辑：取消检查 ----------------
             RunCase(report, "CancellationToken 预取消", delegate
             {
@@ -337,6 +547,98 @@ namespace MediaAudioExtractor
                     Eq(Tools.YtDlpSha256ForTest, Tools.Sha256File(Tools.YtDlpPath), "yt-dlp SHA-256");
                     Eq(Tools.FfmpegSha256ForTest, Tools.Sha256File(Tools.FfmpegPath), "ffmpeg SHA-256");
                 });
+
+                string mediaDir = NewTempDir();
+                try
+                {
+                    string wav = Path.Combine(mediaDir, "tone.wav");
+                    int rate = 44100;
+                    short[] data = new short[rate * 2];
+                    for (int i = 0; i < data.Length; i++)
+                    {
+                        double t = i / (double)rate;
+                        data[i] = (short)Math.Round(12000.0 * Math.Sin(2.0 * Math.PI * 440.0 * t));
+                    }
+                    WriteWav(wav, rate, 1, data);
+
+                    string m4aFromWav = null;
+                    RunCase(report, "媒体：各格式导出与时长", delegate
+                    {
+                        Tools.Ensure();
+                        Extractor ex = new Extractor();
+                        string outDir = Path.Combine(mediaDir, "formats");
+                        Directory.CreateDirectory(outDir);
+                        for (int i = 0; i < AudioFormats.All.Length; i++)
+                        {
+                            AudioFormat fmt = AudioFormats.All[i];
+                            ExportOptions opts = ExportOptions.Defaults(fmt.Id);
+                            string p = ex.CutLocalFile(wav, 0.2, 1.2, opts, outDir, "fmt-" + fmt.Id,
+                                                       CancellationToken.None);
+                            True(File.Exists(p), fmt.Id + " 输出存在");
+                            True(p.EndsWith("." + fmt.Id, StringComparison.OrdinalIgnoreCase), fmt.Id + " 扩展名");
+                            double d = Extractor.ProbeDuration(p);
+                            True(Math.Abs(d - 1.2) < 0.4, fmt.Id + " 时长 1.2 附近: " + d);
+                            if (fmt.Id == "m4a") { m4aFromWav = p; }
+                        }
+
+                        // 源本身就是 m4a 且无滤镜 → 走直通复制
+                        True(m4aFromWav != null && FfmpegArgs.UsesM4aCopy(m4aFromWav, ExportOptions.Defaults("m4a")),
+                             "生成的 m4a 满足直通条件");
+                        StringBuilder logs = new StringBuilder();
+                        Extractor ex2 = new Extractor();
+                        ex2.Log += delegate(string s) { logs.AppendLine(s); };
+                        ExportOptions m4a = ExportOptions.Defaults("m4a");
+                        string copyOut = ex2.CutLocalFile(m4aFromWav, 0.1, 0.5, m4a, outDir, "m4a-copy",
+                                                          CancellationToken.None);
+                        True(File.Exists(copyOut), "m4a 直通输出存在");
+                        double cd = Extractor.ProbeDuration(copyOut);
+                        True(Math.Abs(cd - 0.5) < 0.4, "m4a 直通时长 0.5 附近: " + cd);
+                        True(logs.ToString().Contains("直通复制"), "日志说明 m4a 直通");
+                    });
+
+                    RunCase(report, "媒体：滤镜组合与 m4a 强制 AAC", delegate
+                    {
+                        Tools.Ensure();
+                        string outDir = Path.Combine(mediaDir, "filters");
+                        Directory.CreateDirectory(outDir);
+                        for (int i = 0; i < AudioFormats.All.Length; i++)
+                        {
+                            AudioFormat fmt = AudioFormats.All[i];
+                            ExportOptions opts = ExportOptions.Defaults(fmt.Id);
+                            opts.LowCut = true;
+                            opts.GainDb = 3;
+                            opts.Loudnorm = true;
+                            opts.FadeInSec = 0.2;
+                            opts.FadeOutSec = 0.3;
+                            StringBuilder logs = new StringBuilder();
+                            Extractor ex = new Extractor();
+                            ex.Log += delegate(string s) { logs.AppendLine(s); };
+                            string p = ex.CutLocalFile(wav, 0.0, 2.0, opts, outDir, "filt-" + fmt.Id,
+                                                       CancellationToken.None);
+                            True(File.Exists(p), fmt.Id + " 滤镜输出存在");
+                            double d = Extractor.ProbeDuration(p);
+                            True(Math.Abs(d - 2.0) < 0.5, fmt.Id + " 滤镜后时长 2.0 附近: " + d);
+                            True(!logs.ToString().Contains("-c:a copy"), fmt.Id + " 无直通残留");
+                        }
+
+                        // 兼容源 + 滤镜：m4a 必须强制重编码 AAC，并在日志说明
+                        ExportOptions force = ExportOptions.Defaults("m4a");
+                        force.LowCut = true;
+                        StringBuilder flogs = new StringBuilder();
+                        Extractor exf = new Extractor();
+                        exf.Log += delegate(string s) { flogs.AppendLine(s); };
+                        string fp = exf.CutLocalFile(m4aFromWav, 0.0, 0.8, force, outDir, "m4a-filtered",
+                                                     CancellationToken.None);
+                        True(File.Exists(fp), "带滤镜的 m4a 源导出成功");
+                        double fd = Extractor.ProbeDuration(fp);
+                        True(Math.Abs(fd - 0.8) < 0.4, "带滤镜 m4a 时长 0.8 附近: " + fd);
+                        True(flogs.ToString().Contains("强制重编码为 AAC"), "日志说明 m4a 有滤镜改走 AAC");
+                    });
+                }
+                finally
+                {
+                    try { if (Directory.Exists(mediaDir)) { Directory.Delete(mediaDir, true); } } catch (Exception) { }
+                }
             }
 
             string text = report.ToString() + "通过 " + _passed + " / " + (_passed + _failed) +
@@ -385,6 +687,14 @@ namespace MediaAudioExtractor
         private static void Eq(double expect, double actual, string label)
         {
             if (double.IsNaN(actual) || Math.Abs(expect - actual) > 1e-9)
+            {
+                throw new Exception(label + " 期望 [" + expect + "] 实际 [" + actual + "]");
+            }
+        }
+
+        private static void Eq(int expect, int actual, string label)
+        {
+            if (expect != actual)
             {
                 throw new Exception(label + " 期望 [" + expect + "] 实际 [" + actual + "]");
             }

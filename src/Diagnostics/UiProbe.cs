@@ -20,10 +20,13 @@ namespace MediaAudioExtractor
     // ------------------------------------------------------------------
     internal static class UiProbe
     {
+        private static int _layoutBad;
+
         public static int Run(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            _layoutBad = 0;
             string png = OptArg(args, 1);
             string themeArg = args.Length > 2 ? args[2] : null;
             if (themeArg == "dark") { Theme.Force = true; }
@@ -53,7 +56,7 @@ namespace MediaAudioExtractor
 
             f.Close();
             Emit(report.ToString(), png);
-            return 0;
+            return _layoutBad == 0 ? 0 : 1;
         }
 
         // 端到端：下载完整音频 → 设置选区 → 试听/快捷键/拖动 → 导出 → 校验
@@ -170,7 +173,8 @@ namespace MediaAudioExtractor
                 Pump(550);
                 double resumeSec = f.ProbePlayerPositionMs / 1000.0;
                 sb.AppendLine("  继续 0.55 秒后位置: " + resumeSec.ToString("0.00") +
-                              " 秒，按钮: " + f.ProbePlayText);
+                              " 秒，按钮: " + f.ProbePlayText +
+                              "，播放器错误: [" + f.ProbePlayerError + "] 状态栏: " + f.ProbeDownStatus);
                 Check(sb, ref okExtra, f.ProbeIsPlaying && f.ProbePlayText == "⏸ 暂停", "继续后恢复播放");
                 Check(sb, ref okExtra, resumeSec > seekTarget + 0.2 && resumeSec < seekTarget + 2.2,
                       "继续后从 Seek 位置连续推进");
@@ -375,7 +379,13 @@ namespace MediaAudioExtractor
             Pump(60);
             f.ProbeKey(Keys.Space);
             Pump(500);
-            Check(sb, ref okExtra, f.ProbeIsPlaying && f.ProbePlayText == "⏸ 暂停", "空格：播放");
+            sb.AppendLine("  空格播放 0.5 秒后: playing=" + f.ProbeIsPlaying + " paused=" + f.ProbeIsPaused +
+                          " 位置=" + (f.ProbePlayerPositionMs / 1000.0).ToString("0.00") +
+                          " 按钮=" + f.ProbePlayText + " 错误=[" + f.ProbePlayerError + "]");
+            string spaceLog = "play=" + f.ProbeIsPlaying + " text=" + f.ProbePlayText +
+                              " err=[" + f.ProbePlayerError + "]";
+            Check(sb, ref okExtra, f.ProbeIsPlaying && f.ProbePlayText == "⏸ 暂停",
+                  "空格：播放（" + spaceLog + "）");
             f.ProbeKey(Keys.Space);
             Pump(150);
             Check(sb, ref okExtra, f.ProbeIsPaused && f.ProbePlayText == "▶ 继续", "空格：暂停");
@@ -397,8 +407,10 @@ namespace MediaAudioExtractor
             Pump(650);
             double afterSeekPlay = f.ProbePlayerPositionMs / 1000.0;
             sb.AppendLine("  播放中 Seek 到 " + seekT.ToString("0.00") + " 秒，0.65 秒后位置: " +
-                          afterSeekPlay.ToString("0.00") + " 秒，按钮: " + f.ProbePlayText);
-            Check(sb, ref okExtra, f.ProbeIsPlaying && f.ProbePlayText == "⏸ 暂停", "播放中 Seek 保持播放");
+                          afterSeekPlay.ToString("0.00") + " 秒，按钮: " + f.ProbePlayText +
+                          " playing=" + f.ProbeIsPlaying + " 错误=[" + f.ProbePlayerError + "] 状态栏: " + f.ProbeDownStatus);
+            Check(sb, ref okExtra, f.ProbeIsPlaying && f.ProbePlayText == "⏸ 暂停",
+                  "播放中 Seek 保持播放（" + f.ProbePlayerError + "）");
             Check(sb, ref okExtra, afterSeekPlay > seekT + 0.1 && afterSeekPlay < seekT + 2.2,
                   "播放中 Seek 从新位置继续推进");
             f.ProbeStopButton.PerformClick();
@@ -409,9 +421,59 @@ namespace MediaAudioExtractor
             f.ProbeFitAll();
             Pump(80);
 
-            sb.AppendLine("【第 3 步】导出选区");
+            // ---------------- 阶段 3：导出格式/码率联动 + 滤镜 ----------------
+            sb.AppendLine("【第 3a 步】格式与码率联动、滤镜控件");
+            Check(sb, ref okExtra, f.ProbeFormatId == "mp3" && f.ProbeBitrateKbps == 192 &&
+                                  f.ProbeBitrateEnabled && f.ProbeBitrateOptionCount == 3,
+                  "默认 mp3 / 192 kbps / 3 档可选");
+            f.ProbeSelectFormat("wav");
+            Pump(40);
+            Check(sb, ref okExtra, f.ProbeFormatId == "wav" && !f.ProbeBitrateEnabled &&
+                                  f.ProbeBitrateOptionCount == 1 && f.ProbeBitrateKbps == 0,
+                  "切换 wav：码率下拉禁用显示无损");
+            f.ProbeSelectFormat("flac");
+            Pump(40);
+            Check(sb, ref okExtra, f.ProbeFormatId == "flac" && !f.ProbeBitrateEnabled &&
+                                  f.ProbeBitrateOptionCount == 1,
+                  "切换 flac：码率下拉禁用");
+            f.ProbeSelectFormat("opus");
+            Pump(40);
+            Check(sb, ref okExtra, f.ProbeFormatId == "opus" && f.ProbeBitrateEnabled &&
+                                  f.ProbeBitrateOptionCount == 4 && f.ProbeBitrateKbps == 128,
+                  "切换 opus：4 档码率默认 128 kbps");
+            bool pickedOpus160 = f.ProbeSelectBitrate(160);
+            Pump(30);
+            Check(sb, ref okExtra, pickedOpus160 && f.ProbeBitrateKbps == 160, "opus 选择 160 kbps");
+            f.ProbeSelectFormat("m4a");
+            Pump(40);
+            Check(sb, ref okExtra, f.ProbeFormatId == "m4a" && f.ProbeBitrateEnabled &&
+                                  f.ProbeBitrateOptionCount == 3 && f.ProbeBitrateKbps == 192,
+                  "切换 m4a：3 档码率默认 192 kbps");
+            sb.AppendLine("  m4a 无滤镜摘要: " + f.ProbeExportStatusText);
+            Check(sb, ref okExtra, f.ProbeExportStatusText.Contains("m4a"),
+                  "状态栏说明 m4a 直通/重编码");
+            double selLen = selB - selA;
+            double fdSec = selLen >= 0.5 ? 0.1 : 0;
+            f.ProbeSetFilters(fdSec, fdSec, 3.0, true, true);
+            Pump(40);
+            sb.AppendLine("  滤镜: 淡入=" + f.ProbeFadeInSec + "s 淡出=" + f.ProbeFadeOutSec +
+                          "s 增益=" + f.ProbeGainDb + "dB 低切=" + f.ProbeLowCut +
+                          " 响度=" + f.ProbeLoudnorm);
+            sb.AppendLine("  滤镜状态: " + f.ProbeExportStatusText);
+            Check(sb, ref okExtra, Math.Abs(f.ProbeFadeInSec - fdSec) < 1e-6 &&
+                                  Math.Abs(f.ProbeFadeOutSec - fdSec) < 1e-6 &&
+                                  Math.Abs(f.ProbeGainDb - 3.0) < 1e-6 &&
+                                  f.ProbeLowCut && f.ProbeLoudnorm,
+                  "滤镜控件读取一致");
+            Check(sb, ref okExtra, f.ProbeExportStatusText.Contains("强制重编码") &&
+                                  f.ProbeExportStatusText.Contains("滤镜：低切 80Hz"),
+                  "m4a 启用滤镜后提示强制重编码 AAC");
+
+            sb.AppendLine("【第 3 步】导出选区（m4a + 滤镜）");
             sw = Stopwatch.StartNew();
             f.ProbeExportButton.PerformClick();
+            bool disabledDuringExport = !f.ProbeFormatControlEnabled && !f.ProbeFadeEnabled &&
+                                        !f.ProbeLowCutControlEnabled && !f.ProbeExportButton.Enabled;
             while (f.ProbeBusy && sw.ElapsedMilliseconds < 300000) { Application.DoEvents(); Thread.Sleep(40); }
             Pump(600);
             sb.AppendLine("  耗时: " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " 秒");
@@ -420,10 +482,21 @@ namespace MediaAudioExtractor
             sb.AppendLine("  结果文件: " + (file == null ? "<无>" : file));
             bool exists = file != null && File.Exists(file);
             sb.AppendLine("  文件是否存在: " + exists);
+            Check(sb, ref okExtra, disabledDuringExport, "导出进行中禁用格式/滤镜/导出按钮");
+            Check(sb, ref okExtra, file != null && file.EndsWith(".m4a", StringComparison.OrdinalIgnoreCase),
+                  "导出结果为 .m4a");
+            string expLog = f.ProbeLog;
+            sb.AppendLine("  导出日志含参数: " + expLog.Contains("导出参数：格式 m4a") +
+                          "，滤镜: " + expLog.Contains("滤镜：低切 80Hz / 增益 +3 dB / 响度标准化 -16 LUFS"));
+            Check(sb, ref okExtra, expLog.Contains("导出参数：格式 m4a") &&
+                                  expLog.Contains("滤镜：低切 80Hz / 增益 +3 dB / 响度标准化 -16 LUFS"),
+                  "日志记录 m4a 导出参数与完整滤镜链");
             if (exists)
             {
                 double d = Extractor.ProbeDuration(file);
                 sb.AppendLine("  输出时长: " + d.ToString("0.00") + " 秒（期望 " + (selB - selA).ToString("0.0") + " 秒）");
+                Check(sb, ref okExtra, Math.Abs(d - (selB - selA)) < 0.6,
+                      "滤镜导出的输出时长与选区一致");
             }
 
             // 二次载入回归：验证「上一份试听 WAV 仍被 MCI 播放器占用」时，再次载入不会失败
@@ -605,50 +678,48 @@ namespace MediaAudioExtractor
             try { using (Graphics g = f.CreateGraphics()) { dpi = g.DpiX; } }
             catch (Exception) { }
             sb.AppendLine("=== " + title + " ===  font=" + f.Font.Name + "  dpi=" + dpi);
-            int bad = 0;
             foreach (Control top in f.Controls)
             {
-                Rectangle client = f.ClientRectangle;
-                Rectangle r = top.Bounds;
-                bool inside = r.Left >= 0 && r.Top >= 0 && r.Right <= client.Width && r.Bottom <= client.Height;
-                if (!inside) { bad++; }
-                string text = top.Text == null ? "" : top.Text.Replace("\r", " ").Replace("\n", " ");
-                if (text.Length > 26) { text = text.Substring(0, 26) + "…"; }
-                sb.AppendFormat("{0,-11} {1,-29} [{2,4},{3,4},{4,4},{5,4}] enabled={6,-5} inside={7}",
-                    top.GetType().Name, text, r.X, r.Y, r.Width, r.Height, top.Enabled, inside ? "yes" : "NO");
-                sb.AppendLine();
+                _layoutBad += SnapshotControl(top, f.ClientRectangle, sb);
+            }
+            sb.AppendLine(_layoutBad == 0 ? "检查结果: 全部通过（无越界/无重叠）" : ("检查结果: 发现 " + _layoutBad + " 处越界/重叠"));
+            sb.AppendLine();
+        }
 
-                GroupBox gb = top as GroupBox;
-                if (gb == null) { continue; }
-                foreach (Control c in gb.Controls)
+        private static int SnapshotControl(Control c, Rectangle bounds, StringBuilder sb)
+        {
+            int bad = 0;
+            Rectangle r = c.Bounds;
+            bool inside = r.Left >= 0 && r.Top >= 0 && r.Right <= bounds.Width && r.Bottom <= bounds.Height;
+            if (!inside) { bad++; }
+            string text = c.Text == null ? "" : c.Text.Replace("\r", " ").Replace("\n", " ");
+            if (text.Length > 26) { text = text.Substring(0, 26) + "…"; }
+            sb.AppendFormat("{0}{1} {2,-26} [{3,4},{4,4},{5,4},{6,4}] enabled={7,-5} inside={8}",
+                c.Parent is GroupBox ? "   └ " : "",
+                c.GetType().Name, text, r.X, r.Y, r.Width, r.Height, c.Enabled, inside ? "yes" : "NO");
+            sb.AppendLine();
+            if (c is GroupBox)
+            {
+                foreach (Control kid in c.Controls)
                 {
-                    Rectangle cr = c.Bounds;
-                    bool ok = cr.Left >= 0 && cr.Top >= 0 &&
-                              cr.Right <= gb.ClientSize.Width && cr.Bottom <= gb.ClientSize.Height;
-                    if (!ok) { bad++; }
-                    string t2 = c.Text == null ? "" : c.Text.Replace("\r", " ").Replace("\n", " ");
-                    if (t2.Length > 26) { t2 = t2.Substring(0, 26) + "…"; }
-                    sb.AppendFormat("   └ {0,-9} {1,-29} [{2,4},{3,4},{4,4},{5,4}] enabled={6,-5} inside={7}",
-                        c.GetType().Name, t2, cr.X, cr.Y, cr.Width, cr.Height, c.Enabled, ok ? "yes" : "NO");
-                    sb.AppendLine();
+                    bad += SnapshotControl(kid, c.ClientRectangle, sb);
                 }
-                Control[] kids = new Control[gb.Controls.Count];
-                gb.Controls.CopyTo(kids, 0);
-                for (int i = 0; i < kids.Length; i++)
+            }
+            Control[] kids = new Control[c.Controls.Count];
+            c.Controls.CopyTo(kids, 0);
+            for (int i = 0; i < kids.Length; i++)
+            {
+                for (int j = i + 1; j < kids.Length; j++)
                 {
-                    for (int j = i + 1; j < kids.Length; j++)
+                    if (kids[i] is Label && kids[j] is Label) { continue; }
+                    if (kids[i].Bounds.IntersectsWith(kids[j].Bounds))
                     {
-                        if (kids[i] is Label && kids[j] is Label) { continue; }
-                        if (kids[i].Bounds.IntersectsWith(kids[j].Bounds))
-                        {
-                            bad++;
-                            sb.AppendLine("   !! 重叠(" + top.Text + "): " + kids[i].Text + " <-> " + kids[j].Text);
-                        }
+                        bad++;
+                        sb.AppendLine("   !! 重叠(" + c.Text + "): " + kids[i].Text + " <-> " + kids[j].Text);
                     }
                 }
             }
-            sb.AppendLine(bad == 0 ? "检查结果: 全部通过（无越界）" : ("检查结果: 发现 " + bad + " 处越界"));
-            sb.AppendLine();
+            return bad;
         }
     }
 }

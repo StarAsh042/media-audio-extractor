@@ -428,9 +428,28 @@ namespace MediaAudioExtractor
             double len = _wave.SelEnd - _wave.SelStart;
             if (len < 0) { len = 0; }
             _lblSelLen.Text = "选区时长：" + Fmt.One(len) + " 秒";
-            _lblExportStatus.Text = "选区 " + Fmt.Clock(_wave.SelStart) + " ~ " + Fmt.Clock(_wave.SelEnd) +
-                                    "（" + Fmt.One(len) + " 秒）" +
-                                    (_session != null ? "    源：" + _session.Title : "");
+            StringBuilder sb = new StringBuilder();
+            sb.Append("选区 ").Append(Fmt.Clock(_wave.SelStart)).Append(" ~ ").Append(Fmt.Clock(_wave.SelEnd))
+              .Append("（").Append(Fmt.One(len)).Append(" 秒）");
+            if (_session != null) { sb.Append("    源：").Append(_session.Title); }
+            ExportOptions opts = ReadExportOptions();
+            sb.Append("    滤镜：").Append(opts.DescribeFilters());
+            if (string.Equals(opts.Format, "m4a", StringComparison.OrdinalIgnoreCase))
+            {
+                if (opts.HasFilters)
+                {
+                    sb.Append("（启用滤镜：m4a 强制重编码 AAC）");
+                }
+                else if (_session != null && FfmpegArgs.IsM4aCompatibleSource(_session.SourcePath))
+                {
+                    sb.Append("（m4a 直通）");
+                }
+                else
+                {
+                    sb.Append("（m4a 重编码 AAC）");
+                }
+            }
+            _lblExportStatus.Text = sb.ToString();
             UpdateDefaultName();
         }
 

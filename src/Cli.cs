@@ -44,12 +44,17 @@ namespace MediaAudioExtractor
 
             Console.WriteLine("视频音频提取器 v" + Program.AppVersion + " — 命令行模式");
             Console.WriteLine("  --cli --url <网址> --out <目录> [--start 0] [--dur 15] [--format mp3] [--no-section]");
-            Console.WriteLine("  --cli --full --url <网址> --out <目录> [--quality best|std|low]");
+            Console.WriteLine("         [--format mp3|m4a|wav|flac|opus] [--bitrate <kbps>]");
+            Console.WriteLine("         [--fade-in <秒>] [--fade-out <秒>] [--gain-db <dB>] [--lowcut 80] [--loudnorm]");
             Console.WriteLine("  --cli --cut <本地文件> --out <目录> [--start 0] [--end 15] [--format mp3] [--name 名称]");
+            Console.WriteLine("         [--bitrate <kbps>] [--fade-in <秒>] [--fade-out <秒>] [--gain-db <dB>] [--lowcut 80] [--loudnorm]");
+            Console.WriteLine("  --cli --full --url <网址> --out <目录> [--quality best|std|low]");
             Console.WriteLine("  --cli --preview <本地文件> --wav <输出.wav> [--rate 44100]");
             Console.WriteLine("  --cli --peaks <wav> [--buckets 1000]");
-            Console.WriteLine("  --selftest [--selftest-out <报告路径>]");
-            Console.WriteLine("  --selftest --media");
+            Console.WriteLine("  --selftest [--media] [--selftest-out <报告路径>]");
+            Console.WriteLine("  格式与码率：mp3 128/192/320（默认 192）、m4a 128/192/256（兼容源且无滤镜可直通）、");
+            Console.WriteLine("              wav、flac（无损，不支持 --bitrate）、opus 64/96/128/160（默认 128）kbps");
+            Console.WriteLine("  退出码：0 成功 / 1 运行失败 / 2 参数或导出校验错误");
             return 2;
         }
 
@@ -103,39 +108,70 @@ namespace MediaAudioExtractor
             string error;
             string src = ResolveLocalArg(raw, out error);
             if (src == null) { Console.WriteLine("错误: " + error); return 2; }
-            double start = ParseDouble(Get(o, "start"), 0);
-            if (start < 0) { Console.WriteLine("错误: --start 不能为负数。"); return 2; }
-            double end = ParseDouble(Get(o, "end"), -1);
-            if (end <= 0)
+
+            double start;
+            if (!TryReadDouble(o, "start", 0, out start, out error))
             {
-                end = ParseDouble(Get(o, "dur"), 15);
-                if (end <= 0) { end = 15; }
+                Console.WriteLine("错误: " + error);
+                return 2;
+            }
+            if (start < 0) { Console.WriteLine("错误: --start 不能为负数。"); return 2; }
+
+            double endVal = 0;
+            bool hasEnd = o.ContainsKey("end");
+            if (hasEnd && !TryReadDouble(o, "end", -1, out endVal, out error))
+            {
+                Console.WriteLine("错误: " + error);
+                return 2;
+            }
+            double dur;
+            if (!hasEnd || endVal <= 0)
+            {
+                if (!TryReadDouble(o, "dur", 15, out dur, out error))
+                {
+                    Console.WriteLine("错误: " + error);
+                    return 2;
+                }
+                if (dur <= 0) { dur = 15; }
             }
             else
             {
-                end = end - start;
+                dur = endVal - start;
             }
             // 与 GUI / 引擎共享同一阈值：0.05 秒有效，短于它才拒绝
-            if (!Limits.IsValidClipDuration(end))
+            if (!Limits.IsValidClipDuration(dur))
             {
                 Console.WriteLine("错误: 选区为空或过短（--end 必须大于 --start，且不短于 " +
                                   Limits.MinClipSeconds.ToString(CultureInfo.InvariantCulture) + " 秒）。");
                 return 2;
             }
+
+            ExportOptions opts;
+            if (!BuildExportOptions(o, dur, out opts, out error))
+            {
+                Console.WriteLine("错误: " + error);
+                return 2;
+            }
+
             string name = Get(o, "name");
             if (string.IsNullOrEmpty(name))
             {
-                name = Path.GetFileNameWithoutExtension(src) + Naming.BuildSuffix(start, end);
+                name = Path.GetFileNameWithoutExtension(src) + Naming.BuildSuffix(start, dur);
             }
             try
             {
                 Extractor ex = MakeEngine();
-                string p = ex.CutLocalFile(src, start, end, Get(o, "format"), outDir, name,
+                string p = ex.CutLocalFile(src, start, dur, opts, outDir, name,
                                            CancellationToken.None);
                 double d = Extractor.ProbeDuration(p);
                 Console.WriteLine("结果文件: " + p);
                 Console.WriteLine("输出时长: " + d.ToString("0.00") + " 秒");
                 return 0;
+            }
+            catch (ArgumentException e)
+            {
+                Console.WriteLine("错误: " + e.Message);
+                return 2;
             }
             catch (Exception e)
             {
@@ -200,20 +236,43 @@ namespace MediaAudioExtractor
         // ---- 旧版一次性片段 ----
         private static int DoOneShot(Dictionary<string, string> o)
         {
-            ExtractionRequest req = new ExtractionRequest();
-            req.Url = Get(o, "url");
-            req.OutDir = Get(o, "out");
-            if (string.IsNullOrEmpty(req.OutDir)) { req.OutDir = Environment.CurrentDirectory; }
-            req.Start = ParseDouble(Get(o, "start"), 0);
-            req.Duration = ParseDouble(Get(o, "dur"), 0);
-            if (req.Start < 0) { Console.WriteLine("错误: --start 不能为负数。"); return 2; }
-            if (req.Duration < 0) { Console.WriteLine("错误: --dur 不能为负数。"); return 2; }
-            if (req.Duration > 0 && !Limits.IsValidClipDuration(req.Duration))
+            string error;
+            double start;
+            if (!TryReadDouble(o, "start", 0, out start, out error))
+            {
+                Console.WriteLine("错误: " + error);
+                return 2;
+            }
+            double dur;
+            if (!TryReadDouble(o, "dur", 0, out dur, out error))
+            {
+                Console.WriteLine("错误: " + error);
+                return 2;
+            }
+            if (start < 0) { Console.WriteLine("错误: --start 不能为负数。"); return 2; }
+            if (dur < 0) { Console.WriteLine("错误: --dur 不能为负数。"); return 2; }
+            if (dur > 0 && !Limits.IsValidClipDuration(dur))
             {
                 Console.WriteLine("错误: --dur 不短于 " + Limits.MinClipSeconds.ToString(CultureInfo.InvariantCulture) + " 秒。");
                 return 2;
             }
-            req.Format = Get(o, "format");
+
+            ExportOptions opts;
+            // 整段下载时片段实际时长要等下载后才能知道：先校验与时长无关的约束，Run 里再按真实时长复核
+            if (!BuildExportOptions(o, dur > 0 ? dur : double.PositiveInfinity, out opts, out error))
+            {
+                Console.WriteLine("错误: " + error);
+                return 2;
+            }
+
+            string outDir = Get(o, "out");
+            if (string.IsNullOrEmpty(outDir)) { outDir = Environment.CurrentDirectory; }
+            ExtractionRequest req = new ExtractionRequest();
+            req.Url = Get(o, "url");
+            req.OutDir = outDir;
+            req.Start = start;
+            req.Duration = dur;
+            req.Options = opts;
             req.NoSection = o.ContainsKey("no-section");
             try
             {
@@ -224,11 +283,131 @@ namespace MediaAudioExtractor
                 Console.WriteLine("输出时长: " + r.Duration.ToString("0.00") + " 秒");
                 return 0;
             }
+            catch (ArgumentException e)
+            {
+                Console.WriteLine("错误: " + e.Message);
+                return 2;
+            }
             catch (Exception e)
             {
                 Console.WriteLine("错误: " + e.Message);
                 return 1;
             }
+        }
+
+        /// <summary>
+        /// 从命令行参数构造并校验统一导出参数模型。
+        /// knownDuration 为已知选区时长；整段下载用 PositiveInfinity 先做范围校验。
+        /// </summary>
+        private static bool BuildExportOptions(Dictionary<string, string> o, double knownDuration,
+                                               out ExportOptions opts, out string error)
+        {
+            opts = null;
+            error = null;
+            string format = Get(o, "format");
+            if (format == null) { format = "mp3"; }
+            if (format.Trim().Length == 0)
+            {
+                error = "--format 不能为空。";
+                return false;
+            }
+            AudioFormat fmt = AudioFormats.Find(format);
+            if (fmt == null)
+            {
+                error = AudioFormats.UnknownFormatMessage(format);
+                return false;
+            }
+
+            ExportOptions e = new ExportOptions();
+            e.Format = fmt.Id;
+            e.BitrateKbps = fmt.HasBitrate ? fmt.DefaultBitrate : 0;
+            if (o.ContainsKey("bitrate"))
+            {
+                string bs = Get(o, "bitrate");
+                int bitrate;
+                if (string.IsNullOrEmpty(bs) ||
+                    !int.TryParse(bs.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out bitrate) ||
+                    bitrate <= 0)
+                {
+                    error = "--bitrate 需要一个正整数（kbps）。";
+                    return false;
+                }
+                if (!fmt.HasBitrate)
+                {
+                    error = "--format " + fmt.Id + " 为无损格式，不支持 --bitrate。";
+                    return false;
+                }
+                e.BitrateKbps = bitrate;
+            }
+
+            double v;
+            if (!TryReadDouble(o, "fade-in", 0, out v, out error)) { return false; }
+            e.FadeInSec = v;
+            if (!TryReadDouble(o, "fade-out", 0, out v, out error)) { return false; }
+            e.FadeOutSec = v;
+            if (!TryReadDouble(o, "gain-db", 0, out v, out error)) { return false; }
+            e.GainDb = v;
+
+            if (o.ContainsKey("lowcut"))
+            {
+                string ls = Get(o, "lowcut");
+                double hz;
+                if (string.IsNullOrEmpty(ls) ||
+                    !double.TryParse(ls.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out hz) ||
+                    double.IsNaN(hz) || double.IsInfinity(hz))
+                {
+                    error = "--lowcut 需要一个数值（0 或 80）。";
+                    return false;
+                }
+                if (Math.Abs(hz) < 1e-9) { e.LowCut = false; }
+                else if (Math.Abs(hz - ExportOptions.LowCutHz) < 1e-9) { e.LowCut = true; }
+                else
+                {
+                    error = "--lowcut 仅支持 0（关闭）或 " + ExportOptions.LowCutHz + " Hz。";
+                    return false;
+                }
+            }
+
+            if (o.ContainsKey("loudnorm"))
+            {
+                string ln = Get(o, "loudnorm");
+                if (string.IsNullOrEmpty(ln)) { e.Loudnorm = true; }
+                else
+                {
+                    string s = ln.Trim().ToLowerInvariant();
+                    if (s == "1" || s == "true" || s == "on" || s == "yes") { e.Loudnorm = true; }
+                    else if (s == "0" || s == "false" || s == "off" || s == "no") { e.Loudnorm = false; }
+                    else
+                    {
+                        error = "--loudnorm 是无值开关（或 true/false）。";
+                        return false;
+                    }
+                }
+            }
+
+            string verr = e.Validate(knownDuration);
+            if (verr != null) { error = verr; return false; }
+            opts = e;
+            return true;
+        }
+
+        private static bool TryReadDouble(Dictionary<string, string> o, string key, double def,
+                                          out double value, out string error)
+        {
+            value = def;
+            error = null;
+            if (!o.ContainsKey(key)) { return true; }
+            string s = Get(o, key);
+            double v;
+            if (string.IsNullOrEmpty(s) ||
+                !double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ||
+                double.IsNaN(v) || double.IsInfinity(v))
+            {
+                error = "--" + key + " 需要一个有效数值（实际：" + (s == null ? "缺少值" : s) + "）。";
+                return false;
+            }
+            value = v;
+            return true;
         }
 
         /// <summary>CLI 本地文件参数：先拦 UNC（不触发 SMB），再去引号并要求文件存在。</summary>

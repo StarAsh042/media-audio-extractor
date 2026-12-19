@@ -257,15 +257,25 @@ namespace MediaAudioExtractor
         public string CutLocalFile(string src, double start, double dur, string format,
                                    string outDir, string baseName, CancellationToken token)
         {
+            return CutLocalFile(src, start, dur, ExportOptions.Defaults(format), outDir, baseName, token);
+        }
+
+        public string CutLocalFile(string src, double start, double dur, ExportOptions opts,
+                                   string outDir, string baseName, CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
             if (!Limits.IsValidClipDuration(dur))
             {
                 throw new InvalidOperationException(
                     "选区为空或过短：结束时间必须大于开始时间，且不短于 0.05 秒。");
             }
+            if (opts == null) { throw new ArgumentException("缺少导出参数。"); }
+            string optErr = opts.Validate(dur);
+            if (optErr != null) { throw new ArgumentException(optErr); }
+            AudioFormat fmt = AudioFormats.Require(opts.Format);
             Tools.Ensure();
             token.ThrowIfCancellationRequested();
-            string ext = Naming.NormalizeFormat(format);
+            string ext = fmt.Id;
             Directory.CreateDirectory(outDir);
 
             // 每次导出使用独立临时目录：成功、失败、取消都会在 Dispose 时清理临时文件
@@ -275,7 +285,7 @@ namespace MediaAudioExtractor
                 string note;
                 EmitStatus("正在裁剪并转码 …");
                 EmitProgress(-1);
-                int code = RunFfmpeg(FfmpegArgs.Build(src, tmpOut, ext, start, dur), token, out note);
+                int code = RunExportFfmpeg(src, tmpOut, opts, (double?)start, (double?)dur, dur, token, out note);
                 token.ThrowIfCancellationRequested();
                 if (code != 0)
                 {
@@ -301,6 +311,36 @@ namespace MediaAudioExtractor
                 EmitLog("已保存：" + finalPath);
                 return finalPath;
             }
+        }
+
+        /// <summary>记录本轮导出参数与 m4a 直通/重编码决策，再调用 ffmpeg。</summary>
+        private int RunExportFfmpeg(string src, string dst, ExportOptions opts,
+                                    double? ss, double? t, double clipDuration,
+                                    CancellationToken token, out string note)
+        {
+            AudioFormat fmt = AudioFormats.Require(opts.Format);
+            EmitLog("导出参数：格式 " + fmt.Id +
+                    (fmt.HasBitrate ? "，码率 " + opts.EffectiveBitrateKbps + " kbps" : "，无损") +
+                    "，滤镜：" + opts.DescribeFilters());
+            if (fmt.Id == "m4a")
+            {
+                if (FfmpegArgs.UsesM4aCopy(src, opts))
+                {
+                    EmitLog("m4a：源为兼容格式且未启用滤镜，音频流直通复制。");
+                }
+                else if (opts.HasFilters && FfmpegArgs.IsM4aCompatibleSource(src))
+                {
+                    EmitLog("m4a：检测到滤镜，不再直通，强制重编码为 AAC（" +
+                            opts.EffectiveBitrateKbps + " kbps）。");
+                }
+                else
+                {
+                    EmitLog("m4a：源不兼容直通（仅 .m4a/.mp4/.aac 且无滤镜可直通），重编码为 AAC（" +
+                            opts.EffectiveBitrateKbps + " kbps）。");
+                }
+            }
+            string args = FfmpegArgs.Build(src, dst, opts, ss, t, clipDuration);
+            return RunFfmpeg(args, token, out note);
         }
 
         // ============ 三、波形峰值 ============
@@ -466,6 +506,11 @@ namespace MediaAudioExtractor
             {
                 throw new InvalidOperationException("选区为空或过短：时长不短于 0.05 秒。");
             }
+            if (req.Options == null) { req.Options = ExportOptions.Defaults("mp3"); }
+            ExportOptions opts = req.Options;
+            string optErr = opts.Validate(req.Duration > 0 ? req.Duration : double.PositiveInfinity);
+            if (optErr != null) { throw new ArgumentException(optErr); }
+            AudioFormat fmt = AudioFormats.Require(opts.Format);
             Tools.Ensure();
             token.ThrowIfCancellationRequested();
             if (string.IsNullOrEmpty(req.OutDir)) { req.OutDir = Environment.CurrentDirectory; }
@@ -523,7 +568,12 @@ namespace MediaAudioExtractor
                 string title = ReadFirstLine(titleFile);
                 if (string.IsNullOrEmpty(title)) { title = Path.GetFileNameWithoutExtension(src); }
 
-                string ext = Naming.NormalizeFormat(req.Format);
+                double clipDur = req.Duration > 0 ? req.Duration : ProbeDuration(src, token);
+                token.ThrowIfCancellationRequested();
+                string clipErr = opts.Validate(clipDur);
+                if (clipErr != null) { throw new ArgumentException(clipErr); }
+
+                string ext = fmt.Id;
                 string fileName = Naming.ExportFileName(title, Naming.BuildSuffix(req.Start, req.Duration), ext, 120, "audio");
                 string finalPath = Naming.UniquePath(Path.Combine(req.OutDir, fileName));
                 string tmpOut = Path.Combine(tempDir, "output." + ext);
@@ -533,7 +583,7 @@ namespace MediaAudioExtractor
                 double? ss = cutLater ? (double?)req.Start : null;
                 double? t = cutLater ? (double?)req.Duration : null;
                 string note;
-                int fc = RunFfmpeg(FfmpegArgs.Build(src, tmpOut, ext, ss, t), token, out note);
+                int fc = RunExportFfmpeg(src, tmpOut, opts, ss, t, clipDur, token, out note);
                 token.ThrowIfCancellationRequested();
                 if (fc != 0)
                 {

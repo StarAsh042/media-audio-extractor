@@ -44,7 +44,14 @@ namespace MediaAudioExtractor
 
         // 第 3 步
         private ComboBox _cmbFormat;
+        private ComboBox _cmbBitrate;
         private TextBox _txtName;
+        private NumericUpDown _numFadeIn;
+        private NumericUpDown _numFadeOut;
+        private NumericUpDown _numGain;
+        private CheckBox _chkLowCut;
+        private CheckBox _chkLoudnorm;
+        private int[] _bitrateChoices = new int[0];
         private Button _btnExport;
         private Label _lblExportStatus;
 
@@ -140,9 +147,9 @@ namespace MediaAudioExtractor
             SuspendLayout();
             Text = "视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
             Font = uiFont;
-            ClientSize = new Size(960, 680);
+            ClientSize = new Size(960, 716);
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new Size(940, 690);
+            MinimumSize = new Size(940, 728);
             BackColor = Color.FromArgb(247, 248, 250);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch (Exception) { }
@@ -291,25 +298,31 @@ namespace MediaAudioExtractor
                                                  _lblSelLen, _btnSelectAll, btnFocus, btnZero });
 
             // ---------- 第 3 步 ----------
-            GroupBox g3 = MakeGroup("第 3 步 · 裁剪并保存选区", 12, 484, 936, 96);
+            GroupBox g3 = MakeGroup("第 3 步 · 裁剪并保存选区", 12, 484, 936, 132);
 
             Label l8 = MakeLabel("输出格式：", 16, 28);
+            l8.Size = new Size(62, 22);
             _cmbFormat = new ComboBox();
-            _cmbFormat.Location = new Point(90, 25);
-            _cmbFormat.Size = new Size(180, 23);
+            _cmbFormat.Location = new Point(80, 25);
+            _cmbFormat.Size = new Size(160, 23);
             _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
             _cmbFormat.BackColor = Color.White;
-            _cmbFormat.Items.AddRange(new object[]
-            {
-                "mp3（通用 192 kbps）", "m4a（原始音质直通）", "wav（无损，体积大）"
-            });
+            _cmbFormat.Items.AddRange(AudioFormats.DisplayNames());
             _cmbFormat.SelectedIndex = 0;
 
-            Label l9 = MakeLabel("文件名：", 286, 28);
-            l9.Size = new Size(58, 22);
+            Label lBitrate = MakeLabel("码率：", 246, 28);
+            lBitrate.Size = new Size(44, 22);
+            _cmbBitrate = new ComboBox();
+            _cmbBitrate.Location = new Point(292, 25);
+            _cmbBitrate.Size = new Size(86, 23);
+            _cmbBitrate.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbBitrate.BackColor = Color.White;
+
+            Label l9 = MakeLabel("文件名：", 384, 28);
+            l9.Size = new Size(56, 22);
             _txtName = new TextBox();
-            _txtName.Location = new Point(350, 25);
-            _txtName.Size = new Size(342, 23);
+            _txtName.Location = new Point(444, 25);
+            _txtName.Size = new Size(232, 23);
             _txtName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _txtName.TextChanged += OnNameChanged;
 
@@ -320,19 +333,82 @@ namespace MediaAudioExtractor
             Button btnOpenDir = MakeButton("打开文件夹", 812, 24, 108, 28, AnchorStyles.Top | AnchorStyles.Right);
             btnOpenDir.Click += OnOpenFolder;
 
+            Label lFilter = MakeLabel("滤镜：", 16, 68);
+            lFilter.Size = new Size(42, 22);
+            Label lFadeIn = MakeLabel("淡入", 60, 68);
+            lFadeIn.Size = new Size(34, 22);
+            _numFadeIn = new NumericUpDown();
+            _numFadeIn.Location = new Point(96, 64);
+            _numFadeIn.Size = new Size(64, 23);
+            _numFadeIn.DecimalPlaces = 1;
+            _numFadeIn.Increment = 0.5m;
+            _numFadeIn.Minimum = 0;
+            _numFadeIn.Maximum = (decimal)ExportOptions.MaxFadeSec;
+            _numFadeIn.BackColor = Color.White;
+            Label lSec1 = MakeLabel("秒", 162, 68);
+            lSec1.Size = new Size(18, 22);
+            Label lFadeOut = MakeLabel("淡出", 184, 68);
+            lFadeOut.Size = new Size(34, 22);
+            _numFadeOut = new NumericUpDown();
+            _numFadeOut.Location = new Point(220, 64);
+            _numFadeOut.Size = new Size(64, 23);
+            _numFadeOut.DecimalPlaces = 1;
+            _numFadeOut.Increment = 0.5m;
+            _numFadeOut.Minimum = 0;
+            _numFadeOut.Maximum = (decimal)ExportOptions.MaxFadeSec;
+            _numFadeOut.BackColor = Color.White;
+            Label lSec2 = MakeLabel("秒", 286, 68);
+            lSec2.Size = new Size(18, 22);
+            Label lGain = MakeLabel("增益", 310, 68);
+            lGain.Size = new Size(34, 22);
+            _numGain = new NumericUpDown();
+            _numGain.Location = new Point(346, 64);
+            _numGain.Size = new Size(70, 23);
+            _numGain.DecimalPlaces = 1;
+            _numGain.Increment = 0.5m;
+            _numGain.Minimum = (decimal)ExportOptions.MinGainDb;
+            _numGain.Maximum = (decimal)ExportOptions.MaxGainDb;
+            _numGain.BackColor = Color.White;
+            Label lDb = MakeLabel("dB", 418, 68);
+            lDb.Size = new Size(22, 22);
+            _chkLowCut = new CheckBox();
+            _chkLowCut.Text = "低切 80Hz";
+            _chkLowCut.Location = new Point(448, 66);
+            _chkLowCut.Size = new Size(98, 22);
+            _chkLowCut.BackColor = Color.Transparent;
+            _chkLoudnorm = new CheckBox();
+            _chkLoudnorm.Text = "响度标准化";
+            _chkLoudnorm.Location = new Point(556, 66);
+            _chkLoudnorm.Size = new Size(126, 22);
+            _chkLoudnorm.BackColor = Color.Transparent;
+
             _lblExportStatus = new Label();
             _lblExportStatus.Text = "选区：0.0 ~ 0.0 秒";
-            _lblExportStatus.Location = new Point(16, 62);
-            _lblExportStatus.Size = new Size(896, 20);
+            _lblExportStatus.Location = new Point(16, 96);
+            _lblExportStatus.Size = new Size(896, 22);
             _lblExportStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             _lblExportStatus.Tag = "muted";
             _lblExportStatus.ForeColor = Color.FromArgb(90, 90, 100);
+            _lblExportStatus.AutoEllipsis = true;
 
-            g3.Controls.AddRange(new Control[] { l8, _cmbFormat, l9, _txtName, _btnExport, btnOpenDir, _lblExportStatus });
+            g3.Controls.AddRange(new Control[] { l8, _cmbFormat, lBitrate, _cmbBitrate, l9, _txtName,
+                                                 _btnExport, btnOpenDir,
+                                                 lFilter, lFadeIn, _numFadeIn, lSec1, lFadeOut, _numFadeOut, lSec2,
+                                                 lGain, _numGain, lDb, _chkLowCut, _chkLoudnorm,
+                                                 _lblExportStatus });
+
+            // 格式联动码率下拉框必须等控件全部创建后再触发；此时不会回调状态刷新
+            PopulateBitrateChoices(0);
+            _cmbFormat.SelectedIndexChanged += OnFormatChanged;
+            _numFadeIn.ValueChanged += OnExportOptionChanged;
+            _numFadeOut.ValueChanged += OnExportOptionChanged;
+            _numGain.ValueChanged += OnExportOptionChanged;
+            _chkLowCut.CheckedChanged += OnExportOptionChanged;
+            _chkLoudnorm.CheckedChanged += OnExportOptionChanged;
 
             // ---------- 日志 ----------
             _txtLog = new TextBox();
-            _txtLog.Location = new Point(12, 588);
+            _txtLog.Location = new Point(12, 624);
             _txtLog.Size = new Size(936, 80);
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
@@ -355,7 +431,9 @@ namespace MediaAudioExtractor
                                             btnZoomOut, btnZoomIn, btnFitAll,
                                             _btnMarkStart, _btnMarkEnd, _numStart, _numEnd,
                                             _btnSelectAll, btnFocus, btnZero });
-            SetTabOrder(g3, new Control[] { _cmbFormat, _txtName, _btnExport, btnOpenDir });
+            SetTabOrder(g3, new Control[] { _cmbFormat, _cmbBitrate, _txtName,
+                                            _numFadeIn, _numFadeOut, _numGain, _chkLowCut, _chkLoudnorm,
+                                            _btnExport, btnOpenDir });
             ResumeLayout(false);
             PerformLayout();
         }
@@ -594,8 +672,16 @@ namespace MediaAudioExtractor
             _numStart.Enabled = has && idle;
             _numEnd.Enabled = has && idle;
 
+            AudioFormat fmt = SelectedFormat();
+            bool bitrateAllowed = fmt != null && fmt.HasBitrate;
             _cmbFormat.Enabled = has && idle;
+            _cmbBitrate.Enabled = has && idle && bitrateAllowed;
             _txtName.Enabled = has && idle;
+            _numFadeIn.Enabled = has && idle;
+            _numFadeOut.Enabled = has && idle;
+            _numGain.Enabled = has && idle;
+            _chkLowCut.Enabled = has && idle;
+            _chkLoudnorm.Enabled = has && idle;
             _btnExport.Enabled = has && idle;
         }
 
@@ -1000,6 +1086,72 @@ namespace MediaAudioExtractor
         {
             _wave.Focus();
             return _wave.Focused;
+        }
+
+        // ---------------- 阶段 3 自检接口 ----------------
+        internal string ProbeFormatId { get { return SelectedFormat().Id; } }
+        internal int ProbeBitrateKbps { get { return SelectedBitrateKbps(); } }
+        internal bool ProbeBitrateEnabled { get { return _cmbBitrate.Enabled; } }
+        internal int ProbeBitrateOptionCount { get { return _cmbBitrate.Items.Count; } }
+        internal string ProbeFormatStatusText { get { return _lblExportStatus.Text; } }
+        internal double ProbeFadeInSec { get { return (double)_numFadeIn.Value; } }
+        internal double ProbeFadeOutSec { get { return (double)_numFadeOut.Value; } }
+        internal double ProbeGainDb { get { return (double)_numGain.Value; } }
+        internal bool ProbeLowCut { get { return _chkLowCut.Checked; } }
+        internal bool ProbeLoudnorm { get { return _chkLoudnorm.Checked; } }
+        internal bool ProbeFormatControlEnabled { get { return _cmbFormat.Enabled; } }
+        internal bool ProbeFadeEnabled { get { return _numFadeIn.Enabled; } }
+        internal bool ProbeLowCutControlEnabled { get { return _chkLowCut.Enabled; } }
+
+        internal bool ProbeSelectFormat(string id)
+        {
+            AudioFormat f = AudioFormats.Find(id);
+            if (f == null) { return false; }
+            for (int i = 0; i < AudioFormats.All.Length; i++)
+            {
+                if (ReferenceEquals(AudioFormats.All[i], f))
+                {
+                    if (_cmbFormat.SelectedIndex != i) { _cmbFormat.SelectedIndex = i; }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool ProbeSelectBitrate(int kbps)
+        {
+            if (_bitrateChoices == null) { return false; }
+            for (int i = 0; i < _bitrateChoices.Length; i++)
+            {
+                if (_bitrateChoices[i] == kbps)
+                {
+                    if (_cmbBitrate.SelectedIndex != i) { _cmbBitrate.SelectedIndex = i; }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal void ProbeSetFilters(double fadeIn, double fadeOut, double gainDb,
+                                      bool lowCut, bool loudnorm)
+        {
+            _numFadeIn.Value = ClampNumeric(fadeIn, _numFadeIn.Minimum, _numFadeIn.Maximum);
+            _numFadeOut.Value = ClampNumeric(fadeOut, _numFadeOut.Minimum, _numFadeOut.Maximum);
+            _numGain.Value = ClampNumeric(gainDb, _numGain.Minimum, _numGain.Maximum);
+            if (_chkLowCut.Checked != lowCut) { _chkLowCut.Checked = lowCut; }
+            if (_chkLoudnorm.Checked != loudnorm) { _chkLoudnorm.Checked = loudnorm; }
+        }
+
+        private static decimal ClampNumeric(double v, decimal min, decimal max)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) { v = 0; }
+            double lo = (double)min, hi = (double)max;
+            if (v < lo) { v = lo; }
+            if (v > hi) { v = hi; }
+            v = Math.Round(v, 1, MidpointRounding.AwayFromZero);
+            if (v < lo) { v = lo; }
+            if (v > hi) { v = hi; }
+            return (decimal)v;
         }
     }
 }

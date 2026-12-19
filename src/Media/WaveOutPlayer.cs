@@ -556,17 +556,40 @@ namespace MediaAudioExtractor
                 Marshal.StructureToPtr(h, hdrs[i], false);
 
                 int samples = got / 2;
+
+                // waveOutWrite 可能因「驱动已按位置播完、但头尚未交回」而返回
+                // WAVERR_STILLPLAYING(33)（暂停/继续/重新起播附近实测偶发）。
+                // 此时该块实际已播过，稍等后重试同一块即可，不能当成致命错误。
+                const int WAVERR_STILLPLAYING = 33;
+                int wr = 0;
+                for (int attempt = 0; ; attempt++)
+                {
+                    if (attempt > 0)
+                    {
+                        if (_stop || gen != _generation) { break; }
+                        if (attempt > 100) { break; }
+                        Thread.Sleep(5);
+                        WAVEHDR hr = (WAVEHDR)Marshal.PtrToStructure(hdrs[i], typeof(WAVEHDR));
+                        hr.dwBufferLength = (uint)got;
+                        hr.dwFlags = hr.dwFlags & ~WHDR_DONE;
+                        Marshal.StructureToPtr(hr, hdrs[i], false);
+                    }
+                    wr = waveOutWrite(hwo, hdrs[i], hdrSize);
+                    if (wr == 0 || wr != WAVERR_STILLPLAYING) { break; }
+                }
+                if (wr != 0)
+                {
+                    if (gen == _generation && !_stop)
+                    {
+                        _lastError = "写入音频设备失败（waveOutWrite）。";
+                        _failed = true;
+                    }
+                    break;
+                }
+
                 bufSamples[i] = samples;
                 bufStart[i] = Interlocked.Read(ref _written);
                 Interlocked.Add(ref _written, samples);
-
-                int wr = waveOutWrite(hwo, hdrs[i], hdrSize);
-                if (wr != 0)
-                {
-                    _lastError = "写入音频设备失败（waveOutWrite）。";
-                    _failed = true;
-                    break;
-                }
                 next = (i + 1) % ChunkCount;
             }
 

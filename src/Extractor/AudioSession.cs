@@ -19,7 +19,7 @@ namespace MediaAudioExtractor
     {
         public string Url;
         public string OutDir;
-        public string Format = "mp3";
+        public ExportOptions Options = ExportOptions.Defaults("mp3");
         public double Start;
         public double Duration;      // <=0 表示整段
         public bool NoSection;

@@ -161,6 +161,14 @@ namespace MediaAudioExtractor
                 nu.BorderStyle = BorderStyle.FixedSingle;
             }
 
+            CheckBox chk = root as CheckBox;
+            if (chk != null)
+            {
+                chk.BackColor = Color.Transparent;
+                chk.ForeColor = Text;
+                chk.FlatStyle = FlatStyle.System;
+            }
+
             Button b = root as Button;
             if (b != null)
             {

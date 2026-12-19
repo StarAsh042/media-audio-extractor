@@ -9,15 +9,6 @@ namespace MediaAudioExtractor
         /// <summary>导出文件名（含扩展名）的统一上限，避免在资源管理器里超出 255 字符。</summary>
         public const int MaxFileNameLength = 120;
 
-        internal static string NormalizeFormat(string f)
-        {
-            if (f == null) { return "mp3"; }
-            string s = f.Trim().ToLowerInvariant();
-            if (s.StartsWith("m4a") || s.StartsWith("aac")) { return "m4a"; }
-            if (s.StartsWith("wav")) { return "wav"; }
-            return "mp3";
-        }
-
         public static string SanitizeName(string name)
         {
             if (name == null) { return ""; }
