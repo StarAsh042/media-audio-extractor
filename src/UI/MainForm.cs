@@ -500,6 +500,13 @@ namespace MediaAudioExtractor
                 DwmSetWindowAttribute(Handle, 33, ref pref, 4);
             }
             catch (Exception) { }
+            // 关闭该窗口的 DWM 过渡动画：最大化/还原不再卡顿
+            try
+            {
+                int noAnim = 1;   // DWMWA_TRANSITIONS_FORCEDISABLED
+                DwmSetWindowAttribute(Handle, 3, ref noAnim, 4);
+            }
+            catch (Exception) { }
             FlushPostQueue();
         }
 
@@ -508,8 +515,7 @@ namespace MediaAudioExtractor
             get
             {
                 CreateParams cp = base.CreateParams;
-                // 无标题栏但保留系统缩放/贴边/阴影能力
-                cp.Style |= 0x00040000;    // WS_THICKFRAME
+                // 无标题栏、固定尺寸：不再提供拖动边框缩放（只保留最大化/还原）
                 cp.Style |= 0x00010000;    // WS_MAXIMIZEBOX
                 cp.Style |= 0x00020000;    // WS_MINIMIZEBOX
                 cp.ClassStyle |= 0x00020000;  // CS_DROPSHADOW

@@ -651,17 +651,7 @@ namespace MediaAudioExtractor
 
         private int NonClientHit(Point p)
         {
-            int edge = Px(6, _layoutScale);
-            bool left = p.X < edge, right = p.X >= ClientSize.Width - edge;
-            bool top = p.Y < edge, bottom = p.Y >= ClientSize.Height - edge;
-            if (top && left) { return 13; }
-            if (top && right) { return 14; }
-            if (bottom && left) { return 16; }
-            if (bottom && right) { return 17; }
-            if (left) { return 10; }
-            if (right) { return 11; }
-            if (top) { return 12; }
-            if (bottom) { return 15; }
+            // 只允许从顶部标题区拖动窗口；边框不再缩放（尺寸固定，仅最大化/还原）
             if (p.Y >= 0 && p.Y < _headerH) { return 2; }
             return 1;
         }
@@ -720,7 +710,6 @@ namespace MediaAudioExtractor
             string id = HitId(e.Location);
             Cursor want = id != null ? Cursors.Hand
                         : NonClientHit(e.Location) == 2 ? Cursors.SizeAll
-                        : NonClientHit(e.Location) != 1 ? Cursors.SizeNWSE
                         : Cursors.Default;
             if (_canvas.Cursor != want) { _canvas.Cursor = want; }
         }
