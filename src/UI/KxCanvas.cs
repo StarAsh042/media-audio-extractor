@@ -64,6 +64,24 @@ namespace MediaAudioExtractor
                     g.DrawLine(sp, x, y, Math.Min(w, x + len), y + rnd.Next(-1, 2));
                 }
             }
+            // 多倍频斑驳 + 底部积灰：旧军漆的明暗不均
+            Random mottle = new Random(8123);
+            using (SolidBrush dark = new SolidBrush(Color.FromArgb(13, 18, 22, 12)))
+            using (SolidBrush light = new SolidBrush(Color.FromArgb(11, 214, 218, 186)))
+            {
+                for (int i = 0; i < 36; i++)
+                {
+                    int x = mottle.Next(w), y = mottle.Next(h);
+                    g.FillEllipse(i % 2 == 0 ? dark : light, x, y,
+                        mottle.Next(20, 90), mottle.Next(15, 60));
+                }
+            }
+            using (LinearGradientBrush dust = new LinearGradientBrush(
+                       new Rectangle(0, h - 26, w, 26),
+                       Color.FromArgb(0, 40, 34, 22), Color.FromArgb(52, 40, 34, 22), 90f))
+            {
+                g.FillRectangle(dust, 0, h - 26, w, 26);
+            }
             using (Pen hl = new Pen(Color.FromArgb(70, 220, 224, 196)))
             {
                 g.DrawLine(hl, 2, 2, w - 3, 2);
@@ -156,6 +174,31 @@ namespace MediaAudioExtractor
             using (Pen lightEdge = new Pen(Color.FromArgb(80, 230, 222, 180)))
             {
                 g.DrawLine(lightEdge, inner.X + 1, inner.Bottom - 1, inner.Right - 1, inner.Bottom - 1);
+            }
+            // 环境光遮蔽：靠近铝框的内侧一圈变暗（凹陷感）
+            using (Pen ao1 = new Pen(Color.FromArgb(36, 40, 36, 20)))
+            {
+                g.DrawRectangle(ao1, inner.X + 1, inner.Y + 1, inner.Width - 2, inner.Height - 2);
+                g.DrawRectangle(ao1, inner.X + 2, inner.Y + 2, inner.Width - 4, inner.Height - 4);
+            }
+            using (LinearGradientBrush aoTop = new LinearGradientBrush(
+                       new Rectangle(inner.X, inner.Y, Math.Max(2, inner.Width), Math.Min(20, Math.Max(2, inner.Height / 3))),
+                       Color.FromArgb(40, 40, 36, 20), Color.FromArgb(0, 40, 36, 20), 90f))
+            {
+                g.FillRectangle(aoTop, inner.X, inner.Y, inner.Width, Math.Min(20, inner.Height / 3));
+            }
+            // 铝框镜面高光（上沿窄亮带）
+            using (LinearGradientBrush spec = new LinearGradientBrush(
+                       new Rectangle(r.X, r.Y, Math.Max(2, r.Width), 7),
+                       Color.FromArgb(120, 255, 255, 242), Color.FromArgb(0, 255, 255, 242), 90f))
+            {
+                g.FillRectangle(spec, r.X + 2, r.Y + 1, r.Width - 4, 6);
+            }
+            // 边角掉漆：露出底漆 / 铝底
+            using (SolidBrush chip = new SolidBrush(Color.FromArgb(80, 122, 114, 90)))
+            {
+                g.FillEllipse(chip, inner.X - 1, inner.Y - 1, 11, 7);
+                g.FillEllipse(chip, inner.Right - 10, inner.Bottom - 6, 11, 7);
             }
             // 顶部高光 + 边角磨损（搪瓷面板的层次感）
             using (Pen topHi = new Pen(Color.FromArgb(55, 240, 234, 200)))
@@ -509,7 +552,7 @@ namespace MediaAudioExtractor
                     g.FillEllipse(mb, mr);
                 }
                 using (SolidBrush hole = new SolidBrush(Color.FromArgb(220, 8, 10, 8)))
-                using (Pen rim = new Pen(Color.FromArgb(60, 150, 154, 120)))
+                using (Pen rim = new Pen(Color.FromArgb(70, 160, 164, 128)))
                 {
                     for (int rad = 4; rad < mesh - 2; rad += 5)
                     {
@@ -520,6 +563,8 @@ namespace MediaAudioExtractor
                             int x = cx + (int)Math.Round(Math.Cos(rr) * rad);
                             int y = cy + (int)Math.Round(Math.Sin(rr) * rad);
                             g.FillEllipse(hole, x - 1, y - 1, 2.4f, 2.4f);
+                            // 孔口下缘的受光边，让穿孔有深度
+                            g.DrawArc(rim, x - 1.4f, y - 0.6f, 2.8f, 2.8f, 20, 140);
                         }
                     }
                 }
