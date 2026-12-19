@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Retro Mechanical 1 - Field Recorder</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1600px;height:1000px;overflow:hidden}
+  :root{
+    --olive:#4A4A39; --olive-d:#353528; --olive-dd:#24241B; --olive-l:#5C5C47;
+    --cream:#D8CDB2; --cream-d:#B9AD90; --ink:#161610;
+    --amber:#E0A33C; --amber-l:#F2C06A; --red:#B04A32; --steel:#8C8C79;
+    --line:#1C1C14;
+  }
+  body{font-family:"Bahnschrift","Segoe UI","Microsoft YaHei UI",sans-serif;background:#1B1B14;color:var(--cream);position:relative}
+  .mono{font-family:"Cascadia Mono","Consolas",monospace}
+  .bench{position:absolute;inset:0;background:
+    radial-gradient(900px 600px at 50% -10%,rgba(120,120,90,.18),transparent 60%),
+    radial-gradient(1000px 700px at 50% 110%,rgba(0,0,0,.55),transparent 60%),
+    repeating-linear-gradient(90deg,rgba(255,255,255,.012) 0 2px,transparent 2px 5px),
+    #1B1B14}
+  .noise{position:absolute;inset:0;opacity:.16;pointer-events:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>")}
+  .vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(115% 90% at 50% 45%,transparent 55%,rgba(0,0,0,.55))}
+  .unit{position:relative;z-index:2;height:100%;padding:16px 18px 14px;display:flex;flex-direction:column;gap:12px;
+    background:
+      repeating-linear-gradient(0deg,rgba(255,255,255,.018) 0 1px,transparent 1px 3px),
+      linear-gradient(180deg,#50503E 0%,#424233 45%,#393929 100%);
+    border:1px solid #0F0F0A;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -1px 0 rgba(0,0,0,.6),0 24px 70px rgba(0,0,0,.6)}
+  .unit::before{content:"";position:absolute;inset:7px;border:1px solid rgba(0,0,0,.35);pointer-events:none}
+  .corner{position:absolute;width:34px;height:34px;background:linear-gradient(145deg,#2E2E23,#191914);border:1px solid #0D0D09;z-index:5;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+  .corner.tl{left:0;top:0;border-radius:10px 0 8px 0}.corner.tr{right:0;top:0;border-radius:0 10px 0 8px}
+  .corner.bl{left:0;bottom:0;border-radius:0 8px 0 10px}.corner.br{right:0;bottom:0;border-radius:8px 0 10px 0}
+  .screw{position:absolute;width:11px;height:11px;border-radius:50%;z-index:4;
+    background:radial-gradient(circle at 35% 28%,#B2B29C,#6B6B58 55%,#2B2B22 100%);
+    box-shadow:0 1px 2px rgba(0,0,0,.7),inset 0 0 0 1px rgba(255,255,255,.14)}
+  .screw::after{content:"";position:absolute;left:1.5px;right:1.5px;top:5px;height:1.2px;background:#1C1C15;transform:rotate(28deg);box-shadow:0 1px 0 rgba(255,255,255,.12)}
+  .screw.tl{left:8px;top:8px}.screw.tr{right:8px;top:8px}.screw.bl{left:8px;bottom:8px}.screw.br{right:8px;bottom:8px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:18px;height:58px;padding:0 14px;
+    background:linear-gradient(180deg,#2B2B20,#202018);border:1px solid #0E0E0A;box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -2px 5px rgba(0,0,0,.5)}
+  .brand{display:flex;align-items:center;gap:13px;min-width:420px}
+  .roundel{width:42px;height:42px;border-radius:50%;border:2px solid #8A8A72;background:radial-gradient(circle at 35% 30%,#3C3C2D,#171710);display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 0 3px #24241A,0 2px 4px rgba(0,0,0,.6)}
+  .roundel svg{width:18px;height:18px;opacity:.85}
+  .brand .n{font-size:17px;letter-spacing:.18em;font-weight:650;color:#E6DCC4;text-shadow:0 1px 0 #000}
+  .brand .s{font-family:"Cascadia Mono",monospace;font-size:8.5px;letter-spacing:.24em;color:#9C9277;margin-top:3px}
+  .steps{display:flex;gap:6px}
+  .step{position:relative;padding:8px 12px 7px;background:linear-gradient(180deg,#35352A,#27271E);border:1px solid #12120D;color:#8E846B;
+    font-family:"Cascadia Mono",monospace;font-size:9.5px;letter-spacing:.12em;box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 2px 0 #12120D}
+  .step b{color:#B9AE91;margin-right:7px;font-weight:700}
+  .step.on{background:linear-gradient(180deg,#5A4A28,#3E331C);border-color:#1C170D;color:#F2D79A;box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 2px 0 #12120D}
+  .step.on b{color:var(--amber-l)}
+  .step.on::after{content:"";position:absolute;left:9px;right:9px;bottom:3px;height:1px;background:rgba(224,163,60,.55)}
+  .topright{display:flex;align-items:center;gap:14px;font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.1em;color:#9C9277}
+  .power{display:flex;align-items:center;gap:7px;color:#C7B992}
+  .jewel{width:8px;height:8px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#FF8B6A,#B33B24 60%,#4A120A);box-shadow:0 0 0 2px #171710,0 1px 2px #000;border:1px solid #5A1A0E}
+  .jewel.green{background:radial-gradient(circle at 35% 30%,#C7E6A8,#5F8A46 60%,#223314);border-color:#2C421E}
+  .switch-mini{width:34px;height:18px;border-radius:9px;background:#12120D;border:1px solid #080805;position:relative;box-shadow:inset 0 2px 4px rgba(0,0,0,.8)}
+  .switch-mini::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:12px;border-radius:6px;background:linear-gradient(180deg,#B7B7A1,#6E6E5A);box-shadow:0 1px 2px rgba(0,0,0,.7)}
+  .win{display:flex;gap:16px;color:#7E745C;font-size:12px;margin-left:4px}
+  .main{flex:1;display:grid;grid-template-columns:324px 1fr 244px;grid-template-rows:1fr auto;gap:12px;min-height:0}
+  .panel{position:relative;background:
+      repeating-linear-gradient(0deg,rgba(255,255,255,.014) 0 1px,transparent 1px 3px),
+      linear-gradient(180deg,#464636,#37372A 60%,#313124);
+    border:1px solid #13130D;box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -2px 4px rgba(0,0,0,.35),0 3px 8px rgba(0,0,0,.35)}
+  .panel .screw{width:9px;height:9px}
+  .panel .screw.tl{left:6px;top:6px}.panel .screw.tr{right:6px;top:6px}.panel .screw.bl{left:6px;bottom:6px}.panel .screw.br{right:6px;bottom:6px}
+  .ph{display:flex;align-items:center;justify-content:space-between;padding:9px 14px 8px;border-bottom:1px solid rgba(0,0,0,.45);background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(0,0,0,.08))}
+  .ph .t{font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.2em;color:#C9BD9F;text-transform:uppercase;font-weight:600}
+  .ph .s{font-family:"Cascadia Mono",monospace;font-size:8px;letter-spacing:.14em;color:#7E745C}
+  .left{grid-column:1;grid-row:1 / 3;display:flex;flex-direction:column;gap:12px;min-height:0}
+  .source{padding-bottom:13px}
+  .source .body{padding:14px 14px 0}
+  .field-label{font-family:"Cascadia Mono",monospace;font-size:8.5px;letter-spacing:.18em;color:#A79B7C;text-transform:uppercase;margin-bottom:6px}
+  .input{display:flex;height:40px;background:#181811;border:1px solid #0B0B07;box-shadow:inset 0 2px 5px rgba(0,0,0,.75),0 1px 0 rgba(255,255,255,.08);padding:4px}
+  .input .txt{flex:1;display:flex;align-items:center;padding:0 9px;font-family:"Cascadia Mono",monospace;font-size:10.5px;color:#B7AA8A;background:#22221A;border:1px solid #0C0C08;box-shadow:inset 0 1px 3px rgba(0,0,0,.6);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .input .load{padding:0 12px;display:flex;align-items:center;background:linear-gradient(180deg,#6C6248,#4A422F);border:1px solid #17130C;color:#F1E3BF;font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.1em;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 2px 0 #17130C;white-space:nowrap}
+  .bands{display:flex;gap:5px;margin-top:12px}
+  .band{flex:1;height:31px;background:linear-gradient(180deg,#3C3C2E,#2A2A20);border:1px solid #12120D;color:#9C9277;font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.08em;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 2px 0 #12120D}
+  .band.sel{background:linear-gradient(180deg,#6C5A33,#4A3E24);border-color:#1B160D;color:#FFD98A;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 2px 0 #12120D}
+  .band.sel::before{content:"";width:5px;height:5px;border-radius:50%;background:#FFC45E;margin-right:6px;box-shadow:0 0 0 1px #2B1F0C}
+  .kv{margin-top:14px;border-top:1px solid rgba(0,0,0,.4);padding-top:10px;display:flex;flex-direction:column;gap:7px}
+  .kvrow{display:flex;justify-content:space-between;font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.08em;color:#8E846B}
+  .kvrow b{color:#D4C8AA;font-weight:600}
+  .note{display:flex;gap:11px;padding:13px 13px 12px;align-items:flex-start;background:linear-gradient(180deg,#3E3A2A,#302D21)}
+  .note .arrows{display:flex;gap:3px;flex:none;margin-top:1px}
+  .note .arrows span{width:21px;height:24px;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#6C6248,#443C2B);border:1px solid #17130C;color:#F1E3BF;font-family:"Cascadia Mono",monospace;font-size:12px;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 2px 0 #17130C}
+  .note p{font-family:"Cascadia Mono",monospace;font-size:8.8px;line-height:1.55;color:#B3A583;letter-spacing:.01em}
+  .note p b{color:#F0D9A6;font-weight:700}
+  .spacer{flex:1}
+  .status{display:flex;align-items:center;gap:8px;padding:10px 13px;font-family:"Cascadia Mono",monospace;font-size:8.8px;letter-spacing:.06em;color:#A79B7C}
+  .status b{color:#E0D2AE;font-weight:600}
+  .center{grid-column:2;grid-row:1;display:flex;flex-direction:column;min-height:0}
+  .scope{flex:1;display:flex;flex-direction:column;min-height:0;padding-bottom:10px}
+  .scope .ph{padding-right:12px}
+  .stats{display:flex;gap:6px}
+  .stat{background:#26261C;border:1px solid #0E0E09;padding:5px 8px;text-align:right;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+  .stat .v{font-family:"Cascadia Mono",monospace;font-size:11px;color:#EBDDBB;letter-spacing:.02em}
+  .stat .l{font-family:"Cascadia Mono",monospace;font-size:7px;letter-spacing:.16em;color:#7E745C;margin-top:2px}
+  .stat.amber{background:#3B2F1B;border-color:#171208}
+  .stat.amber .v{color:#FFC45E}
+  .crt-shell{flex:1;min-height:0;display:flex;margin:10px 12px 0;padding:10px;background:linear-gradient(180deg,#2E2E23,#202017);border:1px solid #0C0C08;box-shadow:inset 0 2px 5px rgba(0,0,0,.6),0 2px 0 rgba(255,255,255,.06);position:relative}
+  .crt-shell .screw{width:8px;height:8px}
+  .crt-shell .screw.tl{left:4px;top:4px}.crt-shell .screw.tr{right:4px;top:4px}.crt-shell .screw.bl{left:4px;bottom:4px}.crt-shell .screw.br{right:4px;bottom:4px}
+  .crt{position:relative;flex:1;min-width:0;background:#0A0B07;border:2px solid #050503;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 40px rgba(0,0,0,.9),inset 0 0 80px rgba(70,60,30,.08)}
+  .crt::after{content:"";position:absolute;inset:0;pointer-events:none;background:
+      linear-gradient(115deg,rgba(255,255,255,.055),transparent 30%),
+      repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);
+    z-index:5}
+  .crt-inner{position:absolute;inset:0;display:flex;flex-direction:column;padding:10px 12px 8px}
+  .crt-top{display:flex;justify-content:space-between;font-family:"Cascadia Mono",monospace;font-size:8px;letter-spacing:.14em;color:#7E6A35;z-index:2}
+  .crt-top b{color:#B7923E;font-weight:500}
+  .ruler{position:relative;height:24px;margin-top:5px;border-bottom:1px solid #2A2A16;z-index:2}
+  .tick{position:absolute;bottom:0;width:1px;background:#2A2A16}
+  .tick.major{height:8px;background:#5A4A20}.tick.minor{height:4px}
+  .tlabel{position:absolute;bottom:10px;font-family:"Cascadia Mono",monospace;font-size:7.5px;color:#7E6A35;transform:translateX(-50%)}
+  .wavewrap{flex:1;position:relative;min-height:0;margin-top:4px;z-index:2}
+  .wavelane{position:absolute;inset:0}
+  .selzone{position:absolute;top:0;bottom:0;left:24%;width:58%;background:rgba(224,163,60,.09);border-left:1px solid rgba(224,163,60,.5);border-right:1px solid rgba(224,163,60,.5)}
+  .dim{position:absolute;top:0;bottom:0;background:rgba(4,5,3,.45)}
+  .dim.l{left:0;width:24%}.dim.r{left:82%;right:0}
+  svg.wave{position:absolute;inset:0;width:100%;height:100%}
+  .handle{position:absolute;top:-6px;bottom:-6px;width:26px;margin-left:-13px;z-index:4;display:flex;flex-direction:column;align-items:center}
+  .handle .grip{width:16px;height:14px;background:linear-gradient(180deg,#C6B996,#84775B);border:1px solid #16130D;box-shadow:0 2px 3px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.3);position:relative;flex:none}
+  .handle .grip::after{content:"";position:absolute;left:3px;right:3px;top:5px;height:1px;background:rgba(20,18,12,.6);box-shadow:0 2px 0 rgba(20,18,12,.35)}
+  .handle .bar{flex:1;width:2px;background:#C6A052;box-shadow:0 0 4px rgba(224,163,60,.25)}
+  .playhead{position:absolute;top:-4px;bottom:-4px;left:58%;width:1px;background:#E8D9B4;z-index:3}
+  .playhead::before{content:"";position:absolute;top:-3px;left:-3px;border:4px solid transparent;border-top-color:#E8D9B4;border-bottom:none}
+  .crt-bottom{display:flex;justify-content:space-between;margin-top:5px;font-family:"Cascadia Mono",monospace;font-size:7.5px;letter-spacing:.12em;color:#6E5C2E;z-index:2}
+  .transport{display:flex;align-items:center;gap:8px;margin:10px 12px 0}
+  .tbtn{height:32px;min-width:44px;padding:0 10px;background:linear-gradient(180deg,#4A4A39,#323226);border:1px solid #11110C;color:#C9BD9F;font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.08em;box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 3px 0 #11110C;display:flex;align-items:center;justify-content:center}
+  .tbtn.play{background:linear-gradient(180deg,#6C5A33,#493D23);color:#FFD98A;border-color:#1B160D;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 3px 0 #11110C}
+  .counter{margin-left:6px;display:flex;align-items:center;gap:2px;background:#12120D;border:1px solid #080805;padding:4px 6px;box-shadow:inset 0 2px 4px rgba(0,0,0,.7)}
+  .digit{font-family:"Cascadia Mono",monospace;font-size:13px;color:#E8D9B4;background:#1D1D15;padding:1px 3px;border:1px solid #2E2E22;text-shadow:0 1px 0 #000}
+  .counter .colon{color:#8E846B;font-size:12px;padding:0 1px}
+  .ctools{margin-left:auto;display:flex;gap:5px}
+  .ctool{padding:6px 8px;background:#2A2A20;border:1px solid #11110C;font-family:"Cascadia Mono",monospace;font-size:8px;letter-spacing:.06em;color:#9C9277;box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
+  .ctool.hot{background:#3B2F1B;color:#E7BC6B;border-color:#171208}
+  .right{grid-column:3;grid-row:1;display:flex;flex-direction:column;gap:10px;min-height:0}
+  .meters{flex:1;padding:0 10px 10px;display:flex;flex-direction:column;min-height:0}
+  .meters .ph{margin:0 -10px 8px}
+  .vu-label{display:flex;justify-content:space-between;font-family:"Cascadia Mono",monospace;font-size:7.5px;letter-spacing:.16em;color:#A79B7C;margin:2px 2px 3px}
+  .vu{height:82px;background:linear-gradient(180deg,#E9DFC4,#CDBF9F);border:3px solid #16130D;border-radius:4px;box-shadow:inset 0 0 14px rgba(60,40,10,.28),0 2px 0 rgba(255,255,255,.06);position:relative;overflow:hidden;margin-bottom:8px}
+  .vu::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,rgba(255,255,255,.22),transparent 38%);pointer-events:none}
+  .vu svg{width:100%;height:100%;display:block}
+  .knobs{display:flex;align-items:center;justify-content:space-around;margin:6px 0 4px}
+  .knob-wrap{display:flex;flex-direction:column;align-items:center;gap:5px}
+  .knob{width:54px;height:54px;border-radius:50%;position:relative;
+    background:radial-gradient(circle at 36% 30%,#7A7A64,#3B3B2E 58%,#171710 100%);
+    box-shadow:0 4px 7px rgba(0,0,0,.65),inset 0 2px 2px rgba(255,255,255,.2),inset 0 -4px 7px rgba(0,0,0,.55)}
+  .knob::before{content:"";position:absolute;left:50%;top:6px;width:2px;height:16px;background:#E6D7B3;transform:translateX(-50%) rotate(28deg);transform-origin:50% 21px;box-shadow:0 0 2px rgba(0,0,0,.5)}
+  .knob::after{content:"";position:absolute;inset:7px;border-radius:50%;border:1px solid rgba(255,255,255,.08)}
+  .knob.small{width:42px;height:42px}
+  .knob.small::before{height:12px;top:5px;transform-origin:50% 16px;transform:translateX(-50%) rotate(-42deg)}
+  .knob-label{font-family:"Cascadia Mono",monospace;font-size:7.5px;letter-spacing:.14em;color:#A79B7C}
+  .toggles{display:flex;justify-content:space-around;margin-top:7px;padding-top:9px;border-top:1px solid rgba(0,0,0,.35)}
+  .toggle-wrap{display:flex;flex-direction:column;align-items:center;gap:4px}
+  .toggle{width:24px;height:34px;border-radius:12px;background:#12120D;border:1px solid #070704;position:relative;box-shadow:inset 0 2px 4px rgba(0,0,0,.8)}
+  .toggle::after{content:"";position:absolute;left:4px;top:3px;width:14px;height:16px;border-radius:7px;background:linear-gradient(180deg,#C0C0A9,#6E6E5A);box-shadow:0 2px 3px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.4)}
+  .toggle.off::after{top:14px;background:linear-gradient(180deg,#8A8A75,#4A4A3A)}
+  .toggle-label{font-family:"Cascadia Mono",monospace;font-size:7px;letter-spacing:.1em;color:#8E846B}
+  .grille{flex:1;min-height:0;margin:10px 0 8px;padding:9px 10px 10px;background:#2A2A20;border:1px solid #11110C;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);display:flex;flex-direction:column}
+  .grille .gl{font-family:"Cascadia Mono",monospace;font-size:7px;letter-spacing:.14em;color:#7E745C;margin-bottom:7px}
+  .slots{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:3px}
+  .slots span{display:block;flex:1;max-height:6px;border-radius:2px;background:linear-gradient(180deg,#0A0A07,#1C1C14);box-shadow:0 1px 0 rgba(255,255,255,.06),inset 0 1px 2px rgba(0,0,0,.9)}
+  .plate{margin-top:0;padding:9px 11px;background:#2A2A20;border:1px solid #11110C;font-family:"Cascadia Mono",monospace;font-size:7.5px;line-height:1.6;letter-spacing:.1em;color:#9C9277;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+  .plate b{color:#D4C8AA;font-weight:600}
+  .export{grid-column:2 / 4;grid-row:2;display:flex;align-items:center;gap:13px;padding:12px 14px}
+  .export .screw{width:8px;height:8px}
+  .export .screw.tl{left:5px;top:5px}.export .screw.tr{right:5px;top:5px}.export .screw.bl{left:5px;bottom:5px}.export .screw.br{right:5px;bottom:5px}
+  .export .group{display:flex;align-items:center;gap:8px}
+  .export .field-label{margin:0;white-space:nowrap}
+  .fmt-btns{display:flex;gap:4px}
+  .fmt{height:32px;min-width:50px;padding:0 8px;background:linear-gradient(180deg,#4A4A39,#323226);border:1px solid #11110C;color:#B3A583;font-family:"Cascadia Mono",monospace;font-size:8.5px;letter-spacing:.04em;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 2px 0 #11110C;display:flex;align-items:center;justify-content:center;gap:4px;position:relative}
+  .fmt.sel{background:linear-gradient(180deg,#6C5A33,#493D23);color:#FFD98A;border-color:#1B160D}
+  .fmt.sel::after{content:"";position:absolute;top:3px;right:3px;width:4px;height:4px;border-radius:50%;background:#FFC45E}
+  .fmt small{font-size:7px;color:#8E846B}
+  .fmt.sel small{color:#D8A94A}
+  .fname{flex:1;height:32px;display:flex;align-items:center;gap:6px;background:#1D1D15;border:1px solid #0B0B07;box-shadow:inset 0 2px 4px rgba(0,0,0,.6);padding:0 9px;font-family:"Cascadia Mono",monospace;font-size:9px;color:#B7AA8A;min-width:0}
+  .fname .ext{color:#7E745C;font-size:8.5px}
+  .caution{font-family:"Cascadia Mono",monospace;font-size:7px;letter-spacing:.12em;color:#C08050;white-space:nowrap;line-height:1.35;text-align:right}
+  .extract{height:44px;padding:0 18px;background:linear-gradient(180deg,#D9A34A,#A97025);border:1px solid #1B1308;color:#211607;font-family:"Cascadia Mono",monospace;font-size:11px;letter-spacing:.12em;font-weight:800;display:flex;align-items:center;gap:9px;white-space:nowrap;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 0 #171007,0 6px 12px rgba(0,0,0,.35);text-shadow:0 1px 0 rgba(255,255,255,.2)}
+  .extract kbd{font-family:"Cascadia Mono",monospace;font-size:8px;background:rgba(30,18,4,.18);padding:2px 5px;border:1px solid rgba(30,18,4,.3);border-radius:2px;text-shadow:none}
+  .footer{display:flex;justify-content:space-between;font-family:"Cascadia Mono",monospace;font-size:7.5px;letter-spacing:.14em;color:#7E745C;padding:0 4px}
+  .footer b{color:#A79B7C;font-weight:500}
+</style></head>
+<body>
+<div class="bench"></div><div class="noise"></div><div class="vignette"></div>
+<div class="unit">
+  <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
+  <div class="top">
+    <div class="brand">
+      <div class="roundel"><svg viewBox="0 0 24 24" fill="none"><path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4" stroke="#D8CDB2" stroke-width="2" stroke-linecap="square"/></svg></div>
+      <div><div class="n">FR-77 FIELD RECORDER</div><div class="s">SIGNAL INTELLIGENCE / PORTABLE UNIT</div></div>
+    </div>
+    <div class="steps">
+      <div class="step"><b>01</b>INTAKE</div>
+      <div class="step on"><b>02</b>ISOLATE</div>
+      <div class="step"><b>03</b>ARCHIVE</div>
+    </div>
+    <div class="topright">
+      <span class="power"><i class="jewel"></i>POWER</span>
+      <span>SN 7741-7G</span>
+      <div class="switch-mini"></div>
+      <span class="win">&#8211; &#9633; &#10005;</span>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="left">
+      <div class="panel source">
+        <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+        <div class="ph"><span class="t">Input Section</span><span class="s">CH-7741</span></div>
+        <div class="body">
+          <div class="field-label">Signal source</div>
+          <div class="input">
+            <span class="txt">frontier-net/video/BV1xx411c7mD</span>
+            <span class="load">LOAD</span>
+          </div>
+          <div class="field-label" style="margin-top:12px">Bandwidth</div>
+          <div class="bands"><span class="band sel">MAX</span><span class="band">128K</span><span class="band">64K</span></div>
+          <div class="kv">
+            <div class="kvrow"><span>DURATION</span><b>12:48</b></div>
+            <div class="kvrow"><span>ORIGIN</span><b>FRONTIER-NET</b></div>
+            <div class="kvrow"><span>FORMAT</span><b>BESTAUDIO / 48K</b></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel note">
+        <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+        <div class="arrows"><span>&#8595;</span><span>&#8595;</span><span>&#8595;</span></div>
+        <p><b>FIELD NOTE.</b> Triple-down within 1.5 sec to pull the full transmission instead of the isolated clip.</p>
+      </div>
+
+      <div class="spacer"></div>
+      <div class="panel status">
+        <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+        <i class="jewel green"></i><span>LINK <b>STABLE</b> &nbsp;/&nbsp; FFMPEG 7.1 &nbsp;/&nbsp; CACHE 3.2 GB</span>
+      </div>
+    </div>
+
+    <div class="center">
+      <div class="panel scope">
+        <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+        <div class="ph">
+          <span class="t">Waveform Monitor</span>
+          <div class="stats">
+            <div class="stat"><div class="v">00:24.350</div><div class="l">IN</div></div>
+            <div class="stat"><div class="v">01:18.900</div><div class="l">OUT</div></div>
+            <div class="stat amber"><div class="v">00:54.550</div><div class="l">SPAN</div></div>
+          </div>
+        </div>
+        <div class="crt-shell">
+          <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+          <div class="crt">
+            <div class="crt-inner">
+              <div class="crt-top"><span>FRONTIER_BROADCAST_7741</span><b>TYPE 7B / 10 ms/div</b></div>
+              <div class="ruler" id="ruler"></div>
+              <div class="wavewrap"><div class="wavelane" id="lane"><div class="dim l"></div><div class="selzone"></div><div class="dim r"></div></div></div>
+              <div class="crt-bottom"><span>CH 7G &#183; 48 kHz &#183; STEREO</span><span>TRIG AUTO / LEVEL 62%</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="transport">
+          <div class="tbtn">|&lt;</div>
+          <div class="tbtn play">&#9654; PLAY</div>
+          <div class="tbtn">&gt;|</div>
+          <div class="counter"><span class="digit">0</span><span class="digit">0</span><span class="colon">:</span><span class="digit">3</span><span class="digit">6</span><span class="colon">.</span><span class="digit">1</span><span class="digit">2</span></div>
+          <div class="ctools"><span class="ctool">SNAP 50ms</span><span class="ctool hot">BEAT SCAN</span><span class="ctool">LOOP</span><span class="ctool">&#177;10ms</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="panel meters">
+        <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+        <div class="ph"><span class="t">Monitor</span><span class="s">L / R</span></div>
+        <div class="vu-label"><span>LEFT</span><span>VU</span></div>
+        <div class="vu">
+          <svg viewBox="0 0 120 82" preserveAspectRatio="none">
+            <path d="M14 68 A46 46 0 0 1 106 68" fill="none" stroke="#4A4030" stroke-width="1"/>
+            <path d="M88 25 A46 46 0 0 1 106 68" fill="none" stroke="#A8442E" stroke-width="2" opacity=".75"/>
+            <g stroke="#3A3226" stroke-width="1">
+              <line x1="16" y1="68" x2="22" y2="65"/><line x1="22" y1="50" x2="28" y2="48"/><line x1="33" y1="34" x2="38" y2="34"/>
+              <line x1="48" y1="23" x2="51" y2="26"/><line x1="64" y1="19" x2="64" y2="23"/><line x1="79" y1="23" x2="76" y2="26"/>
+              <line x1="92" y1="34" x2="88" y2="37"/><line x1="101" y1="50" x2="97" y2="50"/><line x1="106" y1="68" x2="102" y2="66"/>
+            </g>
+            <text x="17" y="78" font-family="Cascadia Mono, monospace" font-size="6" fill="#4A4030">-20</text>
+            <text x="46" y="18" font-family="Cascadia Mono, monospace" font-size="6" fill="#4A4030">-10</text>
+            <text x="70" y="18" font-family="Cascadia Mono, monospace" font-size="6" fill="#4A4030">-5</text>
+            <text x="94" y="18" font-family="Cascadia Mono, monospace" font-size="6" fill="#A8442E">+3</text>
+            <g transform="rotate(-26 60 68)"><line x1="60" y1="68" x2="60" y2="26" stroke="#1B1811" stroke-width="1.4"/><circle cx="60" cy="68" r="3" fill="#1B1811"/></g>
+          </svg>
+        </div>
+        <div class="vu-label"><span>RIGHT</span><span>VU</span></div>
+        <div class="vu">
+          <svg viewBox="0 0 120 82" preserveAspectRatio="none">
+            <path d="M14 68 A46 46 0 0 1 106 68" fill="none" stroke="#4A4030" stroke-width="1"/>
+            <path d="M88 25 A46 46 0 0 1 106 68" fill="none" stroke="#A8442E" stroke-width="2" opacity=".75"/>
+            <g stroke="#3A3226" stroke-width="1">
+              <line x1="16" y1="68" x2="22" y2="65"/><line x1="22" y1="50" x2="28" y2="48"/><line x1="33" y1="34" x2="38" y2="34"/>
+              <line x1="48" y1="23" x2="51" y2="26"/><line x1="64" y1="19" x2="64" y2="23"/><line x1="79" y1="23" x2="76" y2="26"/>
+              <line x1="92" y1="34" x2="88" y2="37"/><line x1="101" y1="50" x2="97" y2="50"/><line x1="106" y1="68" x2="102" y2="66"/>
+            </g>
+            <text x="17" y="78" font-family="Cascadia Mono, monospace" font-size="6" fill="#4A4030">-20</text>
+            <text x="46" y="18" font-family="Cascadia Mono, monospace" font-size="6" fill="#4A4030">-10</text>
+            <text x="70" y="18" font-family="Cascadia Mono, monospace" font-size="6" fill="#4A4030">-5</text>
+            <text x="94" y="18" font-family="Cascadia Mono, monospace" font-size="6" fill="#A8442E">+3</text>
+            <g transform="rotate(-14 60 68)"><line x1="60" y1="68" x2="60" y2="26" stroke="#1B1811" stroke-width="1.4"/><circle cx="60" cy="68" r="3" fill="#1B1811"/></g>
+          </svg>
+        </div>
+        <div class="knobs">
+          <div class="knob-wrap"><div class="knob"></div><div class="knob-label">GAIN</div></div>
+          <div class="knob-wrap"><div class="knob small"></div><div class="knob-label">TRIM</div></div>
+        </div>
+        <div class="toggles">
+          <div class="toggle-wrap"><div class="toggle"></div><div class="toggle-label">FILTER</div></div>
+          <div class="toggle-wrap"><div class="toggle off"></div><div class="toggle-label">MONO</div></div>
+          <div class="toggle-wrap"><div class="toggle"></div><div class="toggle-label">LIMIT</div></div>
+        </div>
+        <div class="grille"><div class="gl">VENT / DO NOT OBSTRUCT</div><div class="slots"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>
+        <div class="plate">MODEL FR-77<br><b>FRONTIER SIGNAL CORPS</b><br>24V DC / 1.8A</div>
+      </div>
+    </div>
+
+    <div class="panel export">
+      <div class="screw tl"></div><div class="screw tr"></div><div class="screw bl"></div><div class="screw br"></div>
+      <div class="group">
+        <div class="field-label">Output</div>
+        <div class="fmt-btns"><span class="fmt sel">MP3<small>320</small></span><span class="fmt">M4A</span><span class="fmt">WAV</span><span class="fmt">FLAC</span><span class="fmt">OPUS</span></div>
+      </div>
+      <div class="fname"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">FRONTIER_BROADCAST_7741_0m24s-1m18s</span><span class="ext">.MP3</span></div>
+      <div class="caution">CAUTION<br>VERIFY DESTINATION</div>
+      <div class="extract">EXTRACT <kbd>CTRL&#8629;</kbd></div>
+    </div>
+  </div>
+
+  <div class="footer"><span>FR-77 &#183; SERIAL 7741-7G &#183; FRONTIER SIGNAL CORPS</span><span><b>NO SIGNAL LOSS</b> &#183; BUFFER 98% &#183; 0x7F3A</span></div>
+</div>
+
+<script>
+(function(){
+  const ruler=document.getElementById('ruler'), total=14;
+  for(let i=0;i<=total*4;i++){
+    const p=i/(total*4)*100, isMaj=i%8===0, isMid=i%4===0;
+    const t=document.createElement('div'); t.className='tick '+(isMaj?'major':isMid?'mid':'minor'); t.style.left=p+'%'; ruler.appendChild(t);
+    if(isMaj){ const l=document.createElement('div'); l.className='tlabel'; l.style.left=p+'%';
+      const mm=String(Math.floor((24+i)/60)).padStart(2,'0'), ss=String((24+i)%60).padStart(2,'0'); l.textContent=mm+':'+ss; ruler.appendChild(l); }
+  }
+  const lane=document.getElementById('lane');
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('class','wave'); svg.setAttribute('viewBox','0 0 1120 300'); svg.setAttribute('preserveAspectRatio','none');
+  const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
+  defs.innerHTML='<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F0C46C"/><stop offset=".5" stop-color="#D99B3A"/><stop offset="1" stop-color="#9A6420"/></linearGradient>';
+  svg.appendChild(defs);
+  const n=168, bw=3.4, gap=(1120-n*bw)/(n-1); let seed=9; const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
+  for(let i=0;i<n;i++){
+    const x=i*(bw+gap), pos=i/(n-1);
+    const env=0.35+0.3*Math.sin(pos*9.2+1.1)*Math.sin(pos*2.7)+0.22*Math.sin(pos*23+0.4);
+    let a=Math.max(0.08,Math.min(1,env))*(0.45+0.55*rnd());
+    a*=(0.55+0.55*Math.sin(Math.min(1,pos*1.35)*Math.PI));
+    const h=Math.max(4,a*218), inSel=pos>0.24&&pos<0.82;
+    const r=document.createElementNS('http://www.w3.org/2000/svg','rect');
+    r.setAttribute('x',x); r.setAttribute('y',(150-h/2).toFixed(1)); r.setAttribute('width',bw); r.setAttribute('height',h.toFixed(1)); r.setAttribute('rx',bw/2);
+    r.setAttribute('fill',inSel?'url(#g)':'#5C4C2A');
+    r.setAttribute('opacity',inSel?'1':'.65');
+    svg.appendChild(r);
+  }
+  lane.appendChild(svg);
+  const mk=(left)=>{const h=document.createElement('div');h.className='handle';h.style.left=left+'%';
+    h.innerHTML='<div class="grip"></div><div class="bar"></div><div class="grip"></div>';lane.appendChild(h);};
+  mk(24); mk(82);
+  const ph=document.createElement('div'); ph.className='playhead'; ph.style.left='58%'; lane.appendChild(ph);
+})();
+</script>
+</body></html>
