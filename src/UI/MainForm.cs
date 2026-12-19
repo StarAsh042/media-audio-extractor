@@ -109,6 +109,8 @@ namespace MediaAudioExtractor
             base.OnShown(e);
             if (_shownOnce) { return; }
             _shownOnce = true;
+            // 无边框窗口最大化时默认会盖住任务栏：一开始就限定到工作区
+            try { MaximizedBounds = Screen.FromControl(this).WorkingArea; } catch (Exception) { }
             // 组件准备改在窗体显示后启动，避免构造函数阶段就占用线程池/触发早期回调
             SetDownStatus("正在准备内置组件（首次运行需解压约 100 MB）…");
             ThreadPool.QueueUserWorkItem(delegate { PrepareTools(); });

@@ -45,10 +45,7 @@ namespace MediaAudioExtractor
             int w = Math.Max(1, size.Width), h = Math.Max(1, size.Height);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle rc = new Rectangle(0, 0, w, h);
-            using (LinearGradientBrush b = new LinearGradientBrush(rc, Kx9.CaseLight, Kx9.CaseDark, 65f))
-            {
-                g.FillRectangle(b, rc);
-            }
+            using (LinearGradientBrush b = new LinearGradientBrush(rc, Kx9.CaseLight, Kx9.CaseDark, 65f)) { g.FillRectangle(b, rc); }
             Random rnd = new Random(4242);
             using (SolidBrush grain = new SolidBrush(Color.FromArgb(10, 20, 24, 16)))
             {
@@ -121,10 +118,7 @@ namespace MediaAudioExtractor
         {
             if (r.Width < 8 || r.Height < 8) { return; }
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (LinearGradientBrush lb = new LinearGradientBrush(r, Kx9.Frame, Kx9.FrameDark, 90f))
-            {
-                g.FillRectangle(lb, r);
-            }
+            using (LinearGradientBrush lb = new LinearGradientBrush(r, Kx9.Frame, Kx9.FrameDark, 90f)) { g.FillRectangle(lb, r); }
             using (Pen hl = new Pen(Color.FromArgb(210, 210, 196)))
             {
                 g.DrawLine(hl, r.X + 1, r.Y + 1, r.Right - 2, r.Y + 1);
@@ -136,10 +130,7 @@ namespace MediaAudioExtractor
                 g.DrawLine(sh, r.Right - 2, r.Y + 1, r.Right - 2, r.Bottom - 2);
             }
             Rectangle inner = new Rectangle(r.X + 4, r.Y + 4, r.Width - 8, r.Height - 8);
-            using (LinearGradientBrush pb = new LinearGradientBrush(inner, Kx9.PanelLight, Kx9.PanelDark, 70f))
-            {
-                g.FillRectangle(pb, inner);
-            }
+            using (LinearGradientBrush pb = new LinearGradientBrush(inner, Kx9.PanelLight, Kx9.PanelDark, 70f)) { g.FillRectangle(pb, inner); }
             Random rnd = new Random(9173);
             int dots = Math.Min(140, (inner.Width * inner.Height) / 4000);
             using (SolidBrush speck = new SolidBrush(Color.FromArgb(13, 60, 56, 36)))
@@ -503,12 +494,7 @@ namespace MediaAudioExtractor
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle rc = new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1);
-            using (LinearGradientBrush lb = new LinearGradientBrush(
-                       new Rectangle(r.X, r.Y, Math.Max(2, r.Width), Math.Max(2, r.Height)),
-                       Color.FromArgb(196, 194, 178), Color.FromArgb(140, 138, 122), 90f))
-            {
-                g.FillRectangle(lb, rc);
-            }
+            using (LinearGradientBrush lb = new LinearGradientBrush(new Rectangle(r.X, r.Y, Math.Max(2, r.Width), Math.Max(2, r.Height)), Color.FromArgb(196, 194, 178), Color.FromArgb(140, 138, 122), 90f)) { g.FillRectangle(lb, rc); }
             using (Pen border = new Pen(Color.FromArgb(84, 82, 70)))
             {
                 g.DrawRectangle(border, rc);

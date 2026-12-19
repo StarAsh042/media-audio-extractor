@@ -197,6 +197,7 @@ namespace MediaAudioExtractor
                 _settleTimer.Stop();
                 _staleLayers = false;
                 if (_canvas != null) { _canvas.Invalidate(); }
+                if (_profiling) { Prof("settle tick（开始烘焙）"); }
             };
             ResumeLayout(false);
             PerformLayout();
@@ -228,6 +229,7 @@ namespace MediaAudioExtractor
         private void LayoutKx9()
         {
             if (_canvas == null || _wave == null) { return; }
+            System.Diagnostics.Stopwatch prof = _profiling ? System.Diagnostics.Stopwatch.StartNew() : null;
             float s = UiScale();
             _layoutScale = s;
             _headerH = Px(56, s);
@@ -368,6 +370,34 @@ namespace MediaAudioExtractor
                 }
             }
             _canvas.Invalidate();
+            if (prof != null)
+            {
+                prof.Stop();
+                Prof("LayoutKx9 " + ClientSize.Width + "x" + ClientSize.Height +
+                     " = " + prof.ElapsedMilliseconds + " ms");
+            }
+        }
+
+        private static readonly bool _profiling =
+            Environment.GetEnvironmentVariable("MAE_PROFILE") == "1";
+
+        private static void Prof(string line)
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mae-profile.txt"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + "  " + line + Environment.NewLine);
+            }
+            catch (Exception) { }
+        }
+
+        private static void ProfStep(string label, System.Diagnostics.Stopwatch sw)
+        {
+            if (sw == null) { return; }
+            long ms = sw.ElapsedMilliseconds;
+            Prof("  step " + label + " = " + ms + " ms");
+            sw.Restart();
         }
 
         private void Place(Control c, int x, int y, int w, int h)
@@ -391,6 +421,8 @@ namespace MediaAudioExtractor
         internal void PaintMachine(Graphics g)
         {
             if (_canvas == null || _hit.Count == 0) { return; }
+            System.Diagnostics.Stopwatch prof = _profiling ? System.Diagnostics.Stopwatch.StartNew() : null;
+            long bakeMs = -1;
             bool stretch = (_inSizeMove || _staleLayers) && _caseLayer != null && _staticSize != ClientSize;
             if (stretch)
             {
@@ -399,7 +431,9 @@ namespace MediaAudioExtractor
             }
             else
             {
+                System.Diagnostics.Stopwatch bake = _profiling ? System.Diagnostics.Stopwatch.StartNew() : null;
                 EnsureLayers();
+                if (bake != null) { bake.Stop(); bakeMs = bake.ElapsedMilliseconds; }
                 if (_caseLayer != null) { g.DrawImageUnscaled(_caseLayer, 0, 0); }
             }
 
@@ -423,6 +457,12 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, RF("winClose"), "✕", KxKeyKind.Plastic, true, false, _pressed == "winClose");
             KxPaint.Key(g, RF("help"), "?", KxKeyKind.Plastic, true, _helpMode, _pressed == "help");
             if (_helpMode) { PaintHelp(g); }
+            if (prof != null)
+            {
+                prof.Stop();
+                Prof("Paint stretch=" + stretch + " bake=" + bakeMs +
+                     " total=" + prof.ElapsedMilliseconds + " ms");
+            }
         }
 
         /// <summary>F1 帮助模式：压暗全屏并描边所有可交互区域。</summary>
@@ -565,25 +605,36 @@ namespace MediaAudioExtractor
             using (Graphics g = Graphics.FromImage(_contentLayer))
             {
                 float s = _layoutScale;
+                System.Diagnostics.Stopwatch step = _profiling ? System.Diagnostics.Stopwatch.StartNew() : null;
                 KxPaint.Panel(g, _rcSource, "01 SOURCE · 来源", "INPUT");
+                ProfStep("panel source", step);
                 KxPaint.Panel(g, _rcShaping, "02 SHAPING · 处理", "SIGNAL");
+                ProfStep("panel shaping", step);
                 KxPaint.Panel(g, _rcPatch, "03 PATCH · 状态", "LINE OUT");
+                ProfStep("panel patch", step);
                 KxPaint.Panel(g, _rcWavePanel, "", "");
+                ProfStep("panel wave", step);
                 KxPaint.Panel(g, _rcTransport, "", "");
+                ProfStep("panel transport", step);
                 KxPaint.Panel(g, _rcExport, "EXPORT · 导出", "MASTER");
+                ProfStep("panel export", step);
                 KxPaint.Panel(g, _rcMonitor, "04 MONITOR · 监听", "OUT");
+                ProfStep("panel monitor", step);
 
                 KxPaint.Display(g, _rcSrcDisplay);
                 KxPaint.Display(g, _rcLogDisplay);
                 KxPaint.DisplayCaption(g, _rcLogDisplay, "LINE OUT", "LOG");
                 KxPaint.Display(g, _rcTimeDisplay);
                 KxPaint.DisplayCaption(g, _rcTimeDisplay, "ELAPSED / TOTAL", "");
+                ProfStep("displays", step);
 
                 KxPaint.Plate(g, _rcPatchPlate,
                     new string[] { "KX-9 FIELD RECORDER", "INPUT +18 DBU · OUTPUT +4 DBU · SER. 07-114" });
                 KxPaint.Plate(g, _rcMonitorPlate,
                     new string[] { "KX-9 FIELD RADIO CO.", "TYPE R-9 · SER. 07-114 · 24 V DC" });
+                ProfStep("plates", step);
                 KxPaint.Grille(g, _rcGrille);
+                ProfStep("grille", step);
 
                 // 静态说明文字
                 Caption(g, "音质", _rcSource.X + Px(10, s), _rcSource.Y + Px(176, s));

@@ -127,29 +127,18 @@ namespace MediaAudioExtractor
             g.Restore(st);
         }
 
-        /// <summary>带字距的钢印文字（军用设备标签的排印风格）。</summary>
+        /// <summary>带字距的钢印文字。
+        /// 说明：逐字绘制在内存位图上非常慢（约 1ms/字），因此这里一次性绘制，
+        /// 窄体钢印字形本身已提供军用标签的观感；tracking 参数保留以兼容调用点。</summary>
         public static void Tracked(Graphics g, string text, Font font, Color color, Point origin, int tracking)
         {
-            float x = origin.X;
-            for (int i = 0; i < text.Length; i++)
-            {
-                string ch = text.Substring(i, 1);
-                if (ch == " ") { x += TextRenderer.MeasureText(g, " ", font).Width * 0.6f + tracking; continue; }
-                TextRenderer.DrawText(g, ch, font, new Point((int)Math.Round(x), origin.Y), color,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                x += TextRenderer.MeasureText(g, ch, font, Size.Empty, TextFormatFlags.NoPadding).Width + tracking;
-            }
+            TextRenderer.DrawText(g, text, font, origin, color, TextFormatFlags.NoPrefix);
         }
 
         public static Size TrackedSize(Graphics g, string text, Font font, int tracking)
         {
-            int w = 0;
-            for (int i = 0; i < text.Length; i++)
-            {
-                w += TextRenderer.MeasureText(g, text.Substring(i, 1), font, Size.Empty,
-                    TextFormatFlags.NoPadding).Width + tracking;
-            }
-            return new Size(Math.Max(0, w - tracking), font.Height);
+            Size sz = TextRenderer.MeasureText(g, text, font);
+            return new Size(Math.Max(0, sz.Width - tracking), sz.Height);
         }
     }
 
