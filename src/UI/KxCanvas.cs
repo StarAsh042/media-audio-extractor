@@ -150,6 +150,16 @@ namespace MediaAudioExtractor
             {
                 g.DrawLine(lightEdge, inner.X + 1, inner.Bottom - 1, inner.Right - 1, inner.Bottom - 1);
             }
+            // 顶部高光 + 边角磨损（搪瓷面板的层次感）
+            using (Pen topHi = new Pen(Color.FromArgb(55, 240, 234, 200)))
+            {
+                g.DrawLine(topHi, inner.X + 2, inner.Y + 1, inner.Right - 3, inner.Y + 1);
+            }
+            using (SolidBrush wear = new SolidBrush(Color.FromArgb(24, 235, 228, 196)))
+            {
+                g.FillEllipse(wear, inner.X + 2, inner.Y + 2, 26, 14);
+                g.FillEllipse(wear, inner.Right - 30, inner.Bottom - 16, 28, 14);
+            }
             Screw(g, new Point(r.X + 9, r.Y + 9), 7);
             Screw(g, new Point(r.Right - 10, r.Y + 9), 7);
             Screw(g, new Point(r.X + 9, r.Bottom - 10), 7);
@@ -285,6 +295,14 @@ namespace MediaAudioExtractor
             {
                 g.DrawLine(hl, face.X + 2, face.Y + 1, face.Right - 3, face.Y + 1);
             }
+            // 清漆高光：上半部一层很淡的亮面
+            using (LinearGradientBrush gloss = new LinearGradientBrush(
+                       new Rectangle(face.X + 2, face.Y + 2, Math.Max(2, face.Width - 4), Math.Max(2, face.Height / 2)),
+                       Color.FromArgb(56, 255, 255, 235), Color.FromArgb(0, 255, 255, 235), 90f))
+            {
+                Kx9.FillRound(g, new Rectangle(face.X + 2, face.Y + 2, face.Width - 4,
+                    Math.Max(2, face.Height / 2)), 3, gloss);
+            }
             Rectangle tr = new Rectangle(face.X + 2, face.Y + press, face.Width - 4, face.Height);
             Kx9.CenterText(g, text, Kx9.Ui9, Color.FromArgb(110, 0, 0, 0),
                 new Rectangle(tr.X + 1, tr.Y + 1, tr.Width, tr.Height));
@@ -403,7 +421,24 @@ namespace MediaAudioExtractor
                 float a0 = (float)(start + sweep * 0.8), a1 = (float)(start + sweep);
                 g.DrawArc(redArc, pivotX - radius, pivotY - radius, radius * 2, radius * 2, a0, a1 - a0);
             }
+            // 刻度数字（只标关键点，保持表盘干净）
+            for (int i = 0; i <= 10; i += 2)
+            {
+                string t = i == 0 ? "-20" : i == 4 ? "-5" : i == 5 ? "0" : i == 10 ? "+3" : null;
+                if (t == null) { continue; }
+                double a = (start + sweep * i / 10.0) * Math.PI / 180.0;
+                int tx = pivotX + (int)Math.Round(Math.Cos(a) * (radius - 14));
+                int ty = pivotY + (int)Math.Round(Math.Sin(a) * (radius - 14));
+                TextRenderer.DrawText(g, t, Kx9.Stencil8, new Point(tx - 6, ty - 6),
+                    Color.FromArgb(76, 70, 50), TextFormatFlags.NoPrefix);
+            }
             double na = (start + sweep * level) * Math.PI / 180.0;
+            using (Pen nshadow = new Pen(Color.FromArgb(45, 0, 0, 0), 1.6f))
+            {
+                g.DrawLine(nshadow, pivotX + 1, pivotY + 1,
+                    pivotX + 1 + (float)Math.Cos(na) * (radius - 2),
+                    pivotY + 1 + (float)Math.Sin(na) * (radius - 2));
+            }
             using (Pen needle = new Pen(Color.FromArgb(40, 34, 26), 1.6f))
             {
                 g.DrawLine(needle, pivotX, pivotY,
