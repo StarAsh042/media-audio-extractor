@@ -97,10 +97,17 @@ namespace MediaAudioExtractor
         public static void Chrome(Graphics g, Size size)
         {
             int w = size.Width, h = size.Height;
-            TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(30, 4),
+            Rectangle logo = new Rectangle(28, 6, 76, 34);
+            using (Pen lp = new Pen(Color.FromArgb(140, 232, 226, 196), 1.5f))
+            {
+                g.DrawRectangle(lp, logo);
+            }
+            TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(logo.X + 7, logo.Y - 2),
                 Color.FromArgb(232, 226, 196), TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "FIELD CHART RECORDER · SIGNAL SECTION · TYPE R-9",
-                Kx9.Stencil9, new Point(118, 12), Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "FIELD CHART RECORDER", Kx9.Stencil9, new Point(118, 8),
+                Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "SIGNAL SECTION · TYPE R-9", Kx9.Stencil8, new Point(118, 25),
+                Color.FromArgb(168, 166, 138), TextFormatFlags.NoPrefix);
             string serial = "SER. NO. 07-114   24 V DC · 4.2 KG";
             Size ss = TextRenderer.MeasureText(g, serial, Kx9.Stencil8);
             TextRenderer.DrawText(g, serial, Kx9.Stencil8, new Point(w - ss.Width - 150, 16),
@@ -340,7 +347,7 @@ namespace MediaAudioExtractor
             Rectangle body = new Rectangle(area.X, area.Y, area.Width - 2, area.Height - 2);
             using (LinearGradientBrush lb = new LinearGradientBrush(
                        new Rectangle(body.X - 4, body.Y - 4, body.Width + 8, body.Height + 8),
-                       Color.FromArgb(96, 54, 38), Color.FromArgb(36, 18, 12), 55f))
+                       Color.FromArgb(74, 44, 30), Color.FromArgb(24, 12, 8), 55f))
             {
                 g.FillEllipse(lb, body);
             }
@@ -356,7 +363,7 @@ namespace MediaAudioExtractor
             Rectangle inner = new Rectangle(body.X + 5, body.Y + 5, body.Width - 10, body.Height - 10);
             using (LinearGradientBrush lb2 = new LinearGradientBrush(
                        new Rectangle(inner.X, inner.Y, Math.Max(2, inner.Width), Math.Max(2, inner.Height)),
-                       Color.FromArgb(84, 46, 32), Color.FromArgb(30, 14, 10), 60f))
+                       Color.FromArgb(66, 38, 26), Color.FromArgb(20, 10, 6), 60f))
             {
                 g.FillEllipse(lb2, inner);
             }
