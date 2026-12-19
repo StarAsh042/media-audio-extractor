@@ -448,13 +448,13 @@ namespace MediaAudioExtractor
                     g.FillRectangle(lb, new Rectangle(0, 0, w, h));
                 }
                 Random rnd = new Random(4711);
-                int dots = Math.Max(40, w * h / 900);
-                for (int i = 0; i < dots; i++)
+                int dots = Math.Max(40, Math.Min(360, w * h / 2600));
+                using (SolidBrush grain = new SolidBrush(Color.FromArgb(10, 120, 104, 68)))
                 {
-                    int x = rnd.Next(w), y = rnd.Next(h);
-                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(rnd.Next(6, 16), 120, 104, 68)))
+                    for (int i = 0; i < dots; i++)
                     {
-                        g.FillRectangle(sb, x, y, rnd.Next(1, 3), 1);
+                        int x = rnd.Next(w), y = rnd.Next(h);
+                        g.FillRectangle(grain, x, y, rnd.Next(1, 3), 1);
                     }
                 }
                 int band = Math.Max(2, h / 7);

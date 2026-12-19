@@ -111,7 +111,7 @@ namespace MediaAudioExtractor
             StopPlayback();
             CancellationTokenSource cts = new CancellationTokenSource();
             BeginJob(cts, "export");
-            _lblExportStatus.Text = "正在准备导出 …";
+            SetExportStatus("正在准备导出 …");
             AppendLog("=== 导出选区 " + Fmt.Num(s) + "s ~ " + Fmt.Num(en) + "s ，格式 " + fmt.Id +
                       (fmt.HasBitrate ? " / " + opts.EffectiveBitrateKbps + " kbps" : " / 无损") +
                       "，滤镜：" + opts.DescribeFilters() + " ===");
@@ -130,7 +130,7 @@ namespace MediaAudioExtractor
         {
             CancellationToken token = cts.Token;
             Extractor ex = new Extractor();
-            ex.Status += delegate(string s2) { Post(delegate { _lblExportStatus.Text = s2; }); };
+            ex.Status += delegate(string s2) { Post(delegate { SetExportStatus(s2); }); };
             ex.Log += delegate(string s2) { LogLine(s2); };
 
             string path = null;
@@ -162,17 +162,17 @@ namespace MediaAudioExtractor
                 {
                     _lastFile = path;
                     _lastFileDir = outDir;
-                    _lblExportStatus.Text = "✔ 已导出：" + path + "（" + realDur.ToString("0.00") + " 秒）";
+                    SetExportStatus("✔ 已导出：" + path + "（" + realDur.ToString("0.00") + " 秒）");
                     AppendLog("✔ 导出完成，输出时长 " + realDur.ToString("0.00") + " 秒");
                 }
                 else if (cancelled)
                 {
-                    _lblExportStatus.Text = "已取消";
+                    SetExportStatus("已取消");
                     AppendLog("导出已取消。");
                 }
                 else
                 {
-                    _lblExportStatus.Text = "导出失败：" + errMsg;
+                    SetExportStatus("导出失败：" + errMsg);
                     AppendLog("✘ 导出失败：" + errMsg);
                     if (!Silent)
                     {

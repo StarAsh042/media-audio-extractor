@@ -38,7 +38,7 @@ namespace MediaAudioExtractor
             }
             catch (Exception ex)
             {
-                _lblDownStatus.Text = "无法使用该保存位置";
+                SetDownStatus("无法使用该保存位置");
                 ShowInputError("提示", "无法使用该保存位置：\n" + ex.Message);
                 return false;
             }
@@ -49,8 +49,8 @@ namespace MediaAudioExtractor
             _jobCts = cts;
             _jobKind = kind;
             _busy = true;
-            _barDown.Marquee = false;
-            _barDown.Value = 0;
+            SetProgressMarquee(false);
+            SetProgressValue(0);
             RefreshUiState();
         }
 
@@ -103,7 +103,7 @@ namespace MediaAudioExtractor
 
             CancellationTokenSource cts = new CancellationTokenSource();
             BeginJob(cts, "down");
-            _lblDownStatus.Text = local ? "准备载入本地文件 …" : "准备下载完整音频 …";
+            SetDownStatus(local ? "准备载入本地文件 …" : "准备下载完整音频 …");
             AppendLog(local ? "=== 载入本地文件 ===" : "=== 开始下载完整音频 ===");
             if (local)
             {
@@ -154,7 +154,7 @@ namespace MediaAudioExtractor
             _lastFileDir = null;
             CancellationTokenSource cts = new CancellationTokenSource();
             BeginJob(cts, "video");
-            _lblDownStatus.Text = "准备下载视频 …";
+            SetDownStatus("准备下载视频 …");
             AppendLog("=== 开始下载视频 ===");
             AppendLog("网址：" + rs.Url);
             AppendLog("画质：" + _cmbQuality.Text + "    保存到：" + outDir);
@@ -172,8 +172,8 @@ namespace MediaAudioExtractor
             CancellationToken token = cts.Token;
             Extractor ex = new Extractor();
             ex.Log += delegate(string s) { LogLine(s); };
-            ex.Status += delegate(string s) { Post(delegate { _lblDownStatus.Text = s; }); };
-            ex.Progress += delegate(int v) { Post(delegate { SetProgress(_barDown, v); }); };
+            ex.Status += delegate(string s) { Post(delegate { SetDownStatus(s); }); };
+            ex.Progress += delegate(int v) { Post(delegate { SetProgress(v); }); };
 
             string path = null;
             string errMsg = null;
@@ -194,23 +194,23 @@ namespace MediaAudioExtractor
                 }
                 _busy = false;
                 FinishJob(cts);
-                _barDown.Marquee = false;
+                SetProgressMarquee(false);
                 if (!cancelled && path != null)
                 {
-                    _barDown.Value = 100;
-                    _lblDownStatus.Text = "视频下载完成";
+                    SetProgressValue(100);
+                    SetDownStatus("视频下载完成");
                     _lastFile = path;
                     _lastFileDir = outDir;
                     AppendLog("✔ 视频已保存：" + path);
                 }
                 else if (cancelled)
                 {
-                    _lblDownStatus.Text = "已取消";
+                    SetDownStatus("已取消");
                     AppendLog("视频下载已取消。");
                 }
                 else
                 {
-                    _lblDownStatus.Text = "视频下载失败";
+                    SetDownStatus("视频下载失败");
                     AppendLog("✘ 视频下载失败：" + errMsg);
                     if (!Silent)
                     {
@@ -233,8 +233,8 @@ namespace MediaAudioExtractor
             bool local = localPath != null;
             Extractor ex = new Extractor();
             ex.Log += delegate(string s) { LogLine(s); };
-            ex.Status += delegate(string s) { Post(delegate { _lblDownStatus.Text = s; }); };
-            ex.Progress += delegate(int v) { Post(delegate { SetProgress(_barDown, v); }); };
+            ex.Status += delegate(string s) { Post(delegate { SetDownStatus(s); }); };
+            ex.Progress += delegate(int v) { Post(delegate { SetProgress(v); }); };
 
             AudioSession session = null;
             string errMsg = null;
@@ -275,18 +275,18 @@ namespace MediaAudioExtractor
                 else
                 {
                     try { ws.Dispose(); } catch (Exception) { }
-                    _barDown.Marquee = false;
+                    SetProgressMarquee(false);
                     // BeginProgressiveWave 在解码开始时就把 HasAudio / Peaks 摆好了；
                     // 载入没成功就必须复位，否则界面会为「没载入成的文件」画出半截波形
                     ResetWaveUi();
                     if (cancelled)
                     {
-                        _lblDownStatus.Text = "已取消";
+                        SetDownStatus("已取消");
                         AppendLog(local ? "载入已取消。" : "下载已取消。");
                     }
                     else
                     {
-                        _lblDownStatus.Text = local ? "载入失败" : "下载失败";
+                        SetDownStatus(local ? "载入失败" : "下载失败");
                         AppendLog("✘ " + (local ? "载入失败：" : "下载失败：") + errMsg);
                         if (!Silent)
                         {
@@ -349,16 +349,16 @@ namespace MediaAudioExtractor
             int pct = (int)Math.Round(fraction * 100.0);
             if (pct < 0) { pct = 0; }
             if (pct > 100) { pct = 100; }
-            SetProgress(_barDown, pct);
-            _lblDownStatus.Text = "正在解码并绘制波形 " + pct + "%";
+            SetProgress(pct);
+            SetDownStatus("正在解码并绘制波形 " + pct + "%");
         }
 
         private void FinishDownload(AudioSession s, float[] peaks, bool local)
         {
             _session = s;
-            _barDown.Marquee = false;
-            _barDown.Value = 100;
-            _lblDownStatus.Text = local ? "载入完成" : "下载完成";
+            SetProgressMarquee(false);
+            SetProgressValue(100);
+            SetDownStatus(local ? "载入完成" : "下载完成");
 
             string error = _player.Open(s.PlaybackPath, s.Duration);
             _playerReady = (error == null);
@@ -366,7 +366,7 @@ namespace MediaAudioExtractor
             if (error != null)
             {
                 AppendLog("⚠ 试听不可用：" + error);
-                _lblDownStatus.Text = local ? "已载入（试听不可用）" : "已下载（试听不可用）";
+                SetDownStatus(local ? "已载入（试听不可用）" : "已下载（试听不可用）");
             }
 
             // 解码时已顺带算好包络；万一没有（旧路径）则补算一次
@@ -405,8 +405,8 @@ namespace MediaAudioExtractor
             UpdateSelectionLabels();
             UpdateTimeLabel();
 
-            _lblExportStatus.Text = (local ? "本地文件时长 " : "源文件时长 ") + Fmt.Clock(s.Duration) +
-                                    "，格式 " + s.FormatNote + "。拖动波形上的黄色操作杆选择要裁剪的片段。";
+            SetExportStatus((local ? "本地文件时长 " : "源文件时长 ") + Fmt.Clock(s.Duration) +
+                                    "，格式 " + s.FormatNote + "。拖动波形上的黄色操作杆选择要裁剪的片段。");
             AppendLog("✔ 试听文件就绪，可播放并拖动选区。");
             RefreshUiState();
         }

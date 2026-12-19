@@ -161,7 +161,7 @@ namespace MediaAudioExtractor
             }
 
             Button b = root as Button;
-            if (b != null && !(b is KxButton))
+            if (b != null)
             {
                 b.FlatStyle = FlatStyle.Flat;
                 b.UseVisualStyleBackColor = false;
@@ -171,9 +171,6 @@ namespace MediaAudioExtractor
                 b.FlatAppearance.MouseOverBackColor = Kx9.KeyLight;
                 b.FlatAppearance.MouseDownBackColor = Kx9.KeyDark;
             }
-
-            FlatProgress fp = root as FlatProgress;
-            if (fp != null) { fp.ApplyTheme(this); }
 
             WaveformView wv = root as WaveformView;
             if (wv != null) { wv.ApplyTheme(this); }

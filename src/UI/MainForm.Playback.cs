@@ -27,7 +27,7 @@ namespace MediaAudioExtractor
                 string err = _player.LastError;
                 if (!string.IsNullOrEmpty(err))
                 {
-                    _lblDownStatus.Text = "⚠ " + err;
+                    SetDownStatus("⚠ " + err);
                 }
                 else
                 {
@@ -44,7 +44,7 @@ namespace MediaAudioExtractor
                 string errResume = _player.LastError;
                 if (!string.IsNullOrEmpty(errResume))
                 {
-                    _lblDownStatus.Text = "⚠ " + errResume;
+                    SetDownStatus("⚠ " + errResume);
                 }
                 else if (_player.IsPlaying && !_ticker.Enabled)
                 {
@@ -59,7 +59,7 @@ namespace MediaAudioExtractor
             _player.PlayFrom(pos);
             // 打开音频设备失败时不再静默（例如没有声卡、设备被独占）
             string err2 = _player.LastError;
-            if (!string.IsNullOrEmpty(err2)) { _lblDownStatus.Text = "⚠ " + err2; }
+            if (!string.IsNullOrEmpty(err2)) { SetDownStatus("⚠ " + err2); }
             if (_player.IsPlaying) { _ticker.Start(); }
             UpdateTransportUi();
         }
@@ -79,7 +79,7 @@ namespace MediaAudioExtractor
             double len = _wave.SelEnd - _wave.SelStart;
             if (!Limits.IsValidClipDuration(len))
             {
-                _lblDownStatus.Text = "选区太短（至少 0.05 秒），无法试听";
+                SetDownStatus("选区太短（至少 0.05 秒），无法试听");
                 return;
             }
             _wave.Position = _wave.SelStart;
@@ -87,7 +87,7 @@ namespace MediaAudioExtractor
             UpdateTimeLabel();
             _player.PlayRange(_wave.SelStart * 1000.0, _wave.SelEnd * 1000.0);
             string err = _player.LastError;
-            if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
+            if (!string.IsNullOrEmpty(err)) { SetDownStatus("⚠ " + err); }
             else if (_player.IsPlaying && !_ticker.Enabled) { _ticker.Start(); }
             UpdateTransportUi();
         }
@@ -100,7 +100,7 @@ namespace MediaAudioExtractor
             _seekCommitCount++;
             _player.Seek(_wave.Position * 1000.0);
             string err = _player.LastError;
-            if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
+            if (!string.IsNullOrEmpty(err)) { SetDownStatus("⚠ " + err); }
             // 播放中提交 Seek 后继续播放（后端 Seek 会保持播放状态）
             if (_player.IsPlaying && !_ticker.Enabled) { _ticker.Start(); }
             UpdateTransportUi();
@@ -147,7 +147,7 @@ namespace MediaAudioExtractor
                 // 播放自然结束 / 选区试听到达终点 / 播放失败：同步最终位置并刷新一次
                 SyncWaveToPlayerPosition();
                 string err = _player.LastError;
-                if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
+                if (!string.IsNullOrEmpty(err)) { SetDownStatus("⚠ " + err); }
                 UpdateTransportUi();
                 return;
             }
@@ -166,12 +166,12 @@ namespace MediaAudioExtractor
             else if (_player.IsPlaying) { want = "⏸ 暂停"; }
             else if (_player.IsPaused) { want = "▶ 继续"; }
             else { want = "▶ 播放"; }
-            if (_btnPlay.Text != want) { _btnPlay.Text = want; }
+            if (_playLabel != want) { _playLabel = want; if (_canvas != null) { _canvas.Invalidate(); } }
         }
 
         private void UpdateTimeLabel()
         {
-            _lblTime.Text = Fmt.Clock(_wave.Position) + " / " + Fmt.Clock(_wave.Duration);
+            SetTimeText(Fmt.Clock(_wave.Position) + " / " + Fmt.Clock(_wave.Duration));
             UpdateVu();
         }
 
@@ -428,7 +428,7 @@ namespace MediaAudioExtractor
         {
             double len = _wave.SelEnd - _wave.SelStart;
             if (len < 0) { len = 0; }
-            _lblSelLen.Text = "选区时长：" + Fmt.One(len) + " 秒";
+            SetSelLenText("选区时长：" + Fmt.One(len) + " 秒");
             StringBuilder sb = new StringBuilder();
             sb.Append("选区 ").Append(Fmt.Clock(_wave.SelStart)).Append(" ~ ").Append(Fmt.Clock(_wave.SelEnd))
               .Append("（").Append(Fmt.One(len)).Append(" 秒）");
@@ -450,7 +450,7 @@ namespace MediaAudioExtractor
                     sb.Append("（m4a 重编码 AAC）");
                 }
             }
-            _lblExportStatus.Text = sb.ToString();
+            SetExportStatus(sb.ToString());
             UpdateDefaultName();
         }
 

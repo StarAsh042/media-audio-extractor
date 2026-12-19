@@ -1,24 +1,64 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace MediaAudioExtractor
 {
     // ------------------------------------------------------------------
-    //  KX-9 界面重排：三列布局（左 320 / 中自适应 / 右 292）
-    //  静态材质 = GDI+ 程序化烘焙位图；动态元素（波形、灯、表针）实时绘制
-    //  所有自适应位置由 LayoutKx9() 在 Resize 时显式计算，不依赖 Anchor 缓存
+    //  KX-9 单画布界面：布局 / 命中区域 / 绘制 / 鼠标路由
+    //  · 整个机壳只有一个自绘 HWND（KxCanvas）
+    //  · 文字输入类控件（TextBox / ComboBox / NumericUpDown / 波形）是画布的子控件
+    //  · 其余按键/旋钮/表/灯都是画布上的区域，由 _hit 表路由
     // ------------------------------------------------------------------
     internal sealed partial class MainForm
     {
-        private KxPanel _wavePanel, _transportPanel, _exportPanel, _patchPanel, _monitorPanel;
-        private KxPlate _patchPlate, _monitorPlate;
-        private Control[] _rowA, _rowB;
-        private Panel _colLeft, _colCenter, _colRight;
-        private KxRoot _root;
-        private Panel _content;
+        // ---- 画布与命中区域 ----
+        private KxCanvas _canvas;
+        private readonly Dictionary<string, Rectangle> _hit = new Dictionary<string, Rectangle>();
+        private string _pressed;
+        private string _dragging;
+        private Point _dragStart;
+        private double _dragValue0;
+        private float _layoutScale = 1f;
+
+        // ---- 可交互部件的状态 ----
+        private double _knobTrimValue = 0.5;
+        private double _knobMonitorValue = 1.0;
+        private double _knobScrubValue;
+        private double _vuLShown, _vuRShown;
+        private bool _lampPhonesOn, _lampPowerOn, _lampSignalOn;
+        private bool _muted;
+        private bool _videoVisible;
+        private bool _videoEnabled;
+        private string _playLabel = "▶ 播放";
+        private string _downloadLabel = "① 下载音频";
+        private bool _downloadEnabled, _cancelEnabled, _playEnabled, _stopEnabled, _auditionEnabled;
+        private bool _markStartEnabled, _markEndEnabled, _selectAllEnabled, _exportEnabled, _fmtKeysEnabled;
+        private bool _tabChart;
+        private string _srcTitle = "NO SOURCE";
+        private string _srcMeta = "粘贴网址或选择/拖入文件";
+        private string _srcRight = "STANDBY";
+        private bool _srcLamp;
+        private string _downStatus = "";
+        private string _exportStatus = "尚未载入音频。";
+        private string _timeText = "00:00.0 / 00:00.0";
+        private string _selLenText = "选区时长：0.0 秒";
+        private int _progress;
+        private bool _progressMarquee;
+
+        // ---- 静态层缓存与布局矩形 ----
+        private Bitmap _caseLayer, _contentLayer;
+        private Size _staticSize;
+        private readonly Dictionary<string, Rectangle> _hitFixed = new Dictionary<string, Rectangle>();
+        private Rectangle _rcSource, _rcShaping, _rcPatch, _rcMonitor;
+        private Rectangle _rcWavePanel, _rcTransport, _rcExport;
+        private Rectangle _rcSrcDisplay, _rcLogDisplay, _rcTimeDisplay;
+        private Rectangle _rcPatchPlate, _rcMonitorPlate, _rcGrille, _rcVuL, _rcVuR;
+        private int _headerH = 56, _footerH = 36;
+        private Size _lastLayoutSize;
 
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
@@ -27,12 +67,12 @@ namespace MediaAudioExtractor
         private const int BottomBoxH = 226;
         private const int TransportH = 88;
 
+        // ================= 构建 =================
         private void BuildUi()
         {
             SuspendLayout();
             Text = "KX-9 视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
             Font = Kx9.Ui9;
-            // 无系统标题栏：自绘 KX-9 顶栏与窗口键（WM_NCHITTEST 仍支持拖动/缩放/双击最大化）
             FormBorderStyle = FormBorderStyle.None;
             ClientSize = new Size(1280, 840);
             StartPosition = FormStartPosition.CenterScreen;
@@ -42,65 +82,812 @@ namespace MediaAudioExtractor
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
             catch (Exception) { }
 
-            KxRoot root = new KxRoot();
-            _root = root;
-            root.Dock = DockStyle.Fill;
-            root.BackColor = Color.Transparent;
+            _canvas = new KxCanvas(this);
+            _canvas.Dock = DockStyle.Fill;
+            Controls.Add(_canvas);
 
-            // 滚动只作用于内容区：窗口键固定在机壳顶栏，不随内容滚动
-            _content = new Panel();
-            _content.BackColor = Color.Transparent;
-            _content.AutoScroll = true;
-            root.Controls.Add(_content);
+            // ---- 真实输入控件（画布的子控件，坐标 = 窗体客户区坐标） ----
+            _txtUrl = new TextBox();
+            _txtUrl.TextChanged += delegate(object s, EventArgs e) { RefreshUiState(); };
 
-            int colH = Math.Max(720, ClientSize.Height - 92);
-            _colLeft = MakeColumn(ColLeftW, colH);
-            _colRight = MakeColumn(ColRightW, colH);
-            _colCenter = MakeColumn(ClientSize.Width - 52 - ColLeftW - ColRightW, colH);
-            _colCenter.Padding = new Padding(12, 0, 12, 0);
+            _txtOut = new TextBox();
 
-            BuildLeftColumn(_colLeft);
-            BuildRightColumn(_colRight);
-            BuildCenterColumn(_colCenter);
+            _txtName = new TextBox();
+            _txtName.TextChanged += OnNameChanged;
 
-            _content.Controls.Add(_colCenter);
-            _content.Controls.Add(_colRight);
-            _content.Controls.Add(_colLeft);
+            _txtLog = new TextBox();
+            _txtLog.Multiline = true;
+            _txtLog.ReadOnly = true;
+            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.WordWrap = false;
+            _txtLog.Tag = "log";
 
-            // 自绘窗口键（放在 root 顶部右侧，标题区其余部分可拖动）
-            _btnWinMin = MakeKey("–", 0, 12, 30, 22);
-            _btnWinMin.Click += delegate { WindowState = FormWindowState.Minimized; };
-            _btnWinMax = MakeKey("▢", 0, 12, 30, 22);
-            _btnWinMax.Click += delegate { OnToggleMaximize(); };
-            _btnWinClose = MakeKey("✕", 0, 12, 30, 22);
-            _btnWinClose.Click += delegate { Close(); };
-            _tips.SetToolTip(_btnWinMin, "最小化");
-            _tips.SetToolTip(_btnWinMax, "最大化 / 还原");
-            _tips.SetToolTip(_btnWinClose, "关闭");
-            root.Controls.Add(_btnWinMin);
-            root.Controls.Add(_btnWinMax);
-            root.Controls.Add(_btnWinClose);
+            _cmbQuality = new ComboBox();
+            _cmbQuality.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbQuality.Items.AddRange(new object[]
+            {
+                "最好音质（自动）", "标准（≤128 kbps）", "省流量（≤64 kbps）"
+            });
+            _cmbQuality.SelectedIndex = 0;
 
-            Controls.Add(root);
+            _cmbFormat = new ComboBox();
+            _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbFormat.Items.AddRange(AudioFormats.DisplayNames());
+            _cmbFormat.SelectedIndex = 0;
 
-            // 格式/滤镜联动（控件全部创建后再挂钩）
+            _cmbBitrate = new ComboBox();
+            _cmbBitrate.DropDownStyle = ComboBoxStyle.DropDownList;
+
+            _numFadeIn = MakeNum();
+            _numFadeIn.DecimalPlaces = 1;
+            _numFadeIn.Increment = 0.5m;
+            _numFadeIn.Minimum = 0;
+            _numFadeIn.Maximum = (decimal)ExportOptions.MaxFadeSec;
+            _numFadeOut = MakeNum();
+            _numFadeOut.DecimalPlaces = 1;
+            _numFadeOut.Increment = 0.5m;
+            _numFadeOut.Minimum = 0;
+            _numFadeOut.Maximum = (decimal)ExportOptions.MaxFadeSec;
+            _numGain = MakeNum();
+            _numGain.DecimalPlaces = 1;
+            _numGain.Increment = 0.5m;
+            _numGain.Minimum = (decimal)ExportOptions.MinGainDb;
+            _numGain.Maximum = (decimal)ExportOptions.MaxGainDb;
+            _numStart = MakeNum();
+            _numStart.DecimalPlaces = 1;
+            _numStart.Increment = 1;
+            _numStart.Maximum = 100000;
+            _numStart.ValueChanged += OnSelectionNumbers;
+            _numEnd = MakeNum();
+            _numEnd.DecimalPlaces = 1;
+            _numEnd.Increment = 1;
+            _numEnd.Maximum = 100000;
+            _numEnd.ValueChanged += OnSelectionNumbers;
+
+            // 状态载体：绘制由画布完成，保留 CheckBox 以复用既有逻辑与自检接口
+            _chkLowCut = new CheckBox();
+            _chkLowCut.Text = "低切 80Hz";
+            _chkLowCut.Size = new Size(1, 1);
+            _chkLowCut.Location = new Point(0, 0);
+            _chkLowCut.Visible = false;
+            _chkLoudnorm = new CheckBox();
+            _chkLoudnorm.Text = "响度标准化";
+            _chkLoudnorm.Size = new Size(1, 1);
+            _chkLoudnorm.Location = new Point(2, 0);
+            _chkLoudnorm.Visible = false;
+
+            _wave = new WaveformView();
+            _wave.SelectionChanged += OnWaveSelection;
+            _wave.SeekRequested += OnWaveSeek;
+            _wave.ViewChanged += OnWaveViewChanged;
+            _wave.PositionPreview += delegate(object s, EventArgs e) { UpdateTimeLabel(); };
+
+            _canvas.Controls.AddRange(new Control[] { _txtUrl, _txtOut, _txtName, _txtLog,
+                                                      _cmbQuality, _cmbFormat, _cmbBitrate,
+                                                      _numFadeIn, _numFadeOut, _numGain,
+                                                      _numStart, _numEnd,
+                                                      _chkLowCut, _chkLoudnorm, _wave });
+
+            // 格式/滤镜联动
             PopulateBitrateChoices(0);
             _cmbFormat.SelectedIndexChanged += OnFormatChanged;
             _numFadeIn.ValueChanged += OnExportOptionChanged;
             _numFadeOut.ValueChanged += OnExportOptionChanged;
             _numGain.ValueChanged += delegate
             {
-                if (_knobTrim != null) { _knobTrim.SetValueSilent(((double)_numGain.Value + 24.0) / 48.0); }
+                _knobTrimValue = ((double)_numGain.Value + 24.0) / 48.0;
+                if (_canvas != null) { _canvas.Invalidate(); }
             };
             _numGain.ValueChanged += OnExportOptionChanged;
             _chkLowCut.CheckedChanged += OnExportOptionChanged;
             _chkLoudnorm.CheckedChanged += OnExportOptionChanged;
-            SyncFormatKeys();
 
             Resize += delegate { LayoutKx9(); };
             ResumeLayout(false);
             PerformLayout();
             LayoutKx9();
+        }
+
+        private static NumericUpDown MakeNum()
+        {
+            NumericUpDown n = new NumericUpDown();
+            n.Size = new Size(64, 23);
+            return n;
+        }
+
+        // ================= 自适应布局 =================
+        private float UiScale()
+        {
+            float s = 1f;
+            try
+            {
+                using (Graphics g = CreateGraphics()) { s = g.DpiX / 96f; }
+            }
+            catch (Exception) { }
+            if (s <= 0 || s > 4) { s = 1f; }
+            return s;
+        }
+
+        private static int Px(int v, float s) { return (int)Math.Round(v * s); }
+
+        private void LayoutKx9()
+        {
+            if (_canvas == null || _wave == null) { return; }
+            float s = UiScale();
+            _layoutScale = s;
+            _headerH = Px(56, s);
+            _footerH = Px(36, s);
+
+            int leftX = Px(28, s);
+            int colH = Math.Max(Px(720, s), ClientSize.Height - _headerH - _footerH);
+            _rcSource = new Rectangle(leftX, _headerH, Px(ColLeftW, s), Px(SrcH, s));
+            _rcShaping = new Rectangle(leftX, _rcSource.Bottom + Px(10, s), Px(ColLeftW, s), Px(ShapingH, s));
+            _rcPatch = new Rectangle(leftX, _rcShaping.Bottom + Px(10, s), Px(ColLeftW, s),
+                                     colH - Px(SrcH + ShapingH + 20, s));
+
+            int centerX = leftX + Px(ColLeftW, s);
+            int centerW = Math.Max(Px(576, s),
+                ClientSize.Width - Px(52, s) - Px(ColLeftW, s) - Px(ColRightW, s));
+            _rcWavePanel = new Rectangle(centerX, _headerH, centerW, colH - Px(BottomBoxH, s));
+            _rcTransport = new Rectangle(centerX, _rcWavePanel.Bottom, centerW, Px(TransportH, s));
+            _rcExport = new Rectangle(centerX, _rcTransport.Bottom + Px(10, s), centerW,
+                                     colH - Px(BottomBoxH, s) - Px(TransportH, s) - Px(10, s));
+            _rcMonitor = new Rectangle(centerX + centerW, _headerH, Px(ColRightW, s), colH);
+
+            _hit.Clear();
+
+            // ---------- 01 SOURCE ----------
+            _rcSrcDisplay = new Rectangle(_rcSource.X + Px(10, s), _rcSource.Y + Px(28, s),
+                                          _rcSource.Width - Px(20, s), Px(80, s));
+            Place(_txtUrl, _rcSource.X + Px(10, s), _rcSource.Y + Px(112, s), _rcSource.Width - Px(114, s), Px(23, s));
+            Hit("paste", _rcSource.X + Px(222, s), _rcSource.Y + Px(111, s), Px(88, s), Px(25, s));
+            Hit("download", _rcSource.X + Px(10, s), _rcSource.Y + Px(142, s), Px(112, s), Px(28, s));
+            Hit("video", _rcSource.X + Px(126, s), _rcSource.Y + Px(142, s), Px(92, s), Px(28, s));
+            Hit("cancel", _rcSource.X + Px(222, s), _rcSource.Y + Px(142, s), Px(88, s), Px(28, s));
+            Place(_cmbQuality, _rcSource.X + Px(52, s), _rcSource.Y + Px(174, s), Px(148, s), Px(25, s));
+            Place(_txtOut, _rcSource.X + Px(10, s), _rcSource.Y + Px(202, s), _rcSource.Width - Px(94, s), Px(23, s));
+            Hit("browse", _rcSource.X + Px(242, s), _rcSource.Y + Px(201, s), Px(68, s), Px(25, s));
+
+            // ---------- 02 SHAPING ----------
+            Place(_numFadeIn, _rcShaping.X + Px(46, s), _rcShaping.Y + Px(26, s), Px(64, s), Px(23, s));
+            Place(_numFadeOut, _rcShaping.X + Px(170, s), _rcShaping.Y + Px(26, s), Px(64, s), Px(23, s));
+            Place(_numGain, _rcShaping.X + Px(46, s), _rcShaping.Y + Px(56, s), Px(64, s), Px(23, s));
+            Hit("lowcut", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(86, s), Px(104, s), Px(22, s));
+            Hit("loudnorm", _rcShaping.X + Px(128, s), _rcShaping.Y + Px(86, s), Px(110, s), Px(22, s));
+            Hit("knobTrim", _rcShaping.X + Px(250, s), _rcShaping.Y + Px(72, s), Px(58, s), Px(76, s));
+
+            // ---------- 03 PATCH ----------
+            int plateY = _rcPatch.Bottom - Px(44, s);
+            _rcPatchPlate = new Rectangle(_rcPatch.X + Px(10, s), plateY, _rcPatch.Width - Px(20, s), Px(34, s));
+            int logH = Math.Max(Px(50, s), plateY - Px(6, s) - _rcPatch.Y - Px(28, s));
+            _rcLogDisplay = new Rectangle(_rcPatch.X + Px(10, s), _rcPatch.Y + Px(28, s),
+                                          _rcPatch.Width - Px(20, s), logH);
+            Place(_txtLog, _rcLogDisplay.X + Px(8, s), _rcLogDisplay.Y + Px(22, s),
+                  _rcLogDisplay.Width - Px(16, s), Math.Max(Px(20, s), logH - Px(30, s)));
+
+            // ---------- 中列：走纸 ----------
+            int wpW = _rcWavePanel.Width, wpH = _rcWavePanel.Height;
+            Hit("tabWave", _rcWavePanel.X + Px(12, s), _rcWavePanel.Y + Px(12, s), Px(104, s), Px(26, s));
+            Hit("tabChart", _rcWavePanel.X + Px(122, s), _rcWavePanel.Y + Px(12, s), Px(88, s), Px(26, s));
+            Rectangle waveRc = new Rectangle(_rcWavePanel.X + Px(12, s), _rcWavePanel.Y + Px(46, s),
+                Math.Max(Px(120, s), wpW - Px(24, s)),
+                Math.Max(Px(80, s), wpH - Px(46, s) - Px(66, s)));
+            if (_wave.Bounds != waveRc) { _wave.Bounds = waveRc; }
+
+            int rowA = _rcWavePanel.Bottom - Px(62, s);
+            int rowB = _rcWavePanel.Bottom - Px(31, s);
+            Place(_numStart, _rcWavePanel.X + Px(48, s), rowA, Px(74, s), Px(23, s));
+            Place(_numEnd, _rcWavePanel.X + Px(162, s), rowA, Px(74, s), Px(23, s));
+            Hit("selectAll", _rcWavePanel.X + Px(244, s), rowA, Px(64, s), Px(28, s));
+            Hit("focusSel", _rcWavePanel.X + Px(312, s), rowA, Px(78, s), Px(28, s));
+            Hit("goStart", _rcWavePanel.X + Px(394, s), rowA, Px(82, s), Px(28, s));
+
+            Hit("markStart", _rcWavePanel.X + Px(12, s), rowB, Px(92, s), Px(28, s));
+            Hit("markEnd", _rcWavePanel.X + Px(108, s), rowB, Px(92, s), Px(28, s));
+            Hit("zoomOut", _rcWavePanel.X + Px(204, s), rowB, Px(44, s), Px(28, s));
+            Hit("zoomIn", _rcWavePanel.X + Px(252, s), rowB, Px(44, s), Px(28, s));
+            Hit("fitAll", _rcWavePanel.X + Px(300, s), rowB, Px(60, s), Px(28, s));
+
+            // ---------- 中列：传输排 ----------
+            int ty = _rcTransport.Y + Px(22, s);
+            Hit("rew", _rcTransport.X + Px(12, s), ty, Px(46, s), Px(42, s));
+            Hit("play", _rcTransport.X + Px(64, s), ty, Px(68, s), Px(42, s));
+            Hit("stop", _rcTransport.X + Px(138, s), ty, Px(46, s), Px(42, s));
+            Hit("fwd", _rcTransport.X + Px(190, s), ty, Px(46, s), Px(42, s));
+            _rcTimeDisplay = new Rectangle(_rcTransport.X + Px(244, s), _rcTransport.Y + Px(20, s),
+                                           Px(160, s), Px(50, s));
+            int scrubX = _rcTransport.Right - Px(10, s) - Px(58, s);
+            Hit("knobScrub", scrubX, _rcTransport.Y + Px(14, s), Px(58, s), Px(66, s));
+            Hit("audition", scrubX - Px(8, s) - Px(66, s), ty, Px(66, s), Px(42, s));
+
+            // ---------- 中列：导出行 ----------
+            int ew = _rcExport.Width;
+            for (int i = 0; i < AudioFormats.All.Length; i++)
+            {
+                Hit("fmt" + i, _rcExport.X + Px(12 + i * 55, s), _rcExport.Y + Px(26, s), Px(50, s), Px(26, s));
+            }
+            Place(_cmbFormat, _rcExport.X + Px(288, s), _rcExport.Y + Px(26, s), Px(78, s), Px(25, s));
+            Place(_cmbBitrate, _rcExport.X + Px(372, s), _rcExport.Y + Px(26, s), Px(72, s), Px(25, s));
+            Place(_txtName, _rcExport.X + Px(12, s), _rcExport.Y + Px(58, s), ew - Px(110, s), Px(23, s));
+            Hit("openDir", _rcExport.Right - Px(12, s) - Px(80, s), _rcExport.Y + Px(57, s), Px(80, s), Px(25, s));
+            Hit("export", _rcExport.Right - Px(12, s) - Px(124, s), _rcExport.Y + Px(90, s), Px(124, s), Px(32, s));
+
+            // ---------- 右列：MONITOR ----------
+            _rcVuL = new Rectangle(_rcMonitor.X + Px(10, s), _rcMonitor.Y + Px(28, s), Px(128, s), Px(92, s));
+            _rcVuR = new Rectangle(_rcMonitor.X + Px(146, s), _rcMonitor.Y + Px(28, s), Px(128, s), Px(92, s));
+            _rcGrille = new Rectangle(_rcMonitor.X + Px(34, s), _rcMonitor.Y + Px(148, s), Px(224, s), Px(224, s));
+            Hit("knobMonitor", _rcMonitor.X + Px(70, s), _rcMonitor.Y + Px(380, s), Px(152, s), Px(142, s));
+            Hit("lampPhones", _rcMonitor.X + Px(16, s), _rcMonitor.Y + Px(536, s), Px(64, s), Px(40, s));
+
+            _rcMonitorPlate = new Rectangle(_rcMonitor.X + Px(10, s), _rcMonitor.Bottom - Px(46, s),
+                                            _rcMonitor.Width - Px(20, s), Px(36, s));
+
+            // ---------- 窗口键（固定在视口右上角） ----------
+            int kw = Px(30, s), kh = Px(22, s);
+            int kx = ClientSize.Width - Px(24, s) - kw;
+            _hitFixed.Clear();
+            _hitFixed["winClose"] = new Rectangle(kx, Px(12, s), kw, kh);
+            _hitFixed["winMax"] = new Rectangle(kx - Px(6, s) - kw, Px(12, s), kw, kh);
+            _hitFixed["winMin"] = new Rectangle(kx - Px(12, s) - kw * 2, Px(12, s), kw, kh);
+
+            // 画布的最小可滚动区域：内容按虚拟坐标排布，小窗口时统一滚动
+            int needW = _rcMonitor.Right + Px(24, s);
+            int needH = _headerH + colH + _footerH;
+            Size min = new Size(Math.Max(_canvas.ClientSize.Width, needW),
+                                Math.Max(_canvas.ClientSize.Height, needH));
+            if (_canvas.AutoScrollMinSize != min) { _canvas.AutoScrollMinSize = min; }
+
+            if (_lastLayoutSize != ClientSize)
+            {
+                _lastLayoutSize = ClientSize;
+                if (_caseLayer != null) { _caseLayer.Dispose(); _caseLayer = null; }
+                if (_contentLayer != null) { _contentLayer.Dispose(); _contentLayer = null; }
+            }
+            _canvas.Invalidate();
+        }
+
+        private void Place(Control c, int x, int y, int w, int h)
+        {
+            Rectangle r = new Rectangle(x, y, Math.Max(1, w), Math.Max(1, h));
+            if (c.Bounds != r) { c.Bounds = r; }
+        }
+
+        private void Hit(string id, int x, int y, int w, int h)
+        {
+            _hit[id] = new Rectangle(x, y, w, h);
+        }
+
+        private Rectangle R(string id)
+        {
+            Rectangle r;
+            return _hit.TryGetValue(id, out r) ? r : Rectangle.Empty;
+        }
+
+        // ================= 绘制 =================
+        internal void PaintMachine(Graphics g)
+        {
+            if (_canvas == null || _hit.Count == 0) { return; }
+            EnsureLayers();
+            if (_caseLayer != null) { g.DrawImageUnscaled(_caseLayer, 0, 0); }
+
+            Point scroll = _canvas.AutoScrollPosition;
+            GraphicsState st = g.Save();
+            g.TranslateTransform(scroll.X, scroll.Y);
+            if (_contentLayer != null) { g.DrawImageUnscaled(_contentLayer, 0, 0); }
+            PaintDynamic(g);
+            g.Restore(st);
+
+            KxPaint.Chrome(g, ClientSize);
+            KxPaint.Key(g, RF("winMin"), "–", KxKeyKind.Plastic, true, false, _pressed == "winMin");
+            KxPaint.Key(g, RF("winMax"), "□", KxKeyKind.Plastic, true, false, _pressed == "winMax");
+            KxPaint.Key(g, RF("winClose"), "✕", KxKeyKind.Plastic, true, false, _pressed == "winClose");
+        }
+
+        private Rectangle RF(string id)
+        {
+            Rectangle r;
+            return _hitFixed.TryGetValue(id, out r) ? r : Rectangle.Empty;
+        }
+
+        private void PaintDynamic(Graphics g)
+        {
+            // ---- 显示窗文字 ----
+            DrawSourceDisplay(g);
+            DrawTimeText(g);
+            DrawProgress(g);
+            DrawTrimCaption(g);
+
+            // ---- SOURCE ----
+            KxPaint.Key(g, R("paste"), "粘贴", KxKeyKind.Plastic, _txtUrl.Enabled, false, _pressed == "paste");
+            KxPaint.Key(g, R("download"), _downloadLabel, KxKeyKind.Plastic, _downloadEnabled, false, _pressed == "download");
+            if (_videoVisible)
+            {
+                KxPaint.Key(g, R("video"), "下载视频", KxKeyKind.Plastic, _videoEnabled, false, _pressed == "video");
+            }
+            KxPaint.Key(g, R("cancel"), "取消", KxKeyKind.Plastic, _cancelEnabled, false, _pressed == "cancel");
+            KxPaint.Key(g, R("browse"), "浏览…", KxKeyKind.Plastic, _txtOut.Enabled, false, _pressed == "browse");
+
+            // ---- SHAPING ----
+            KxPaint.Toggle(g, R("lowcut"), _chkLowCut.Checked, _chkLowCut.Enabled, "低切 80Hz");
+            KxPaint.Toggle(g, R("loudnorm"), _chkLoudnorm.Checked, _chkLoudnorm.Enabled, "响度标准化");
+            KxPaint.Knob(g, R("knobTrim"), "TRIM", _knobTrimValue, true);
+
+            // ---- 走纸区 ----
+            KxPaint.Key(g, R("tabWave"), "WAVEFORM", KxKeyKind.Amber, true, !_tabChart, _pressed == "tabWave");
+            KxPaint.Key(g, R("tabChart"), "CHART", KxKeyKind.Plastic, true, _tabChart, _pressed == "tabChart");
+            KxPaint.Key(g, R("markStart"), "起点=播放头", KxKeyKind.Plastic, _markStartEnabled, false, _pressed == "markStart");
+            KxPaint.Key(g, R("markEnd"), "终点=播放头", KxKeyKind.Plastic, _markEndEnabled, false, _pressed == "markEnd");
+            KxPaint.Key(g, R("zoomOut"), "－", KxKeyKind.Plastic, true, false, _pressed == "zoomOut");
+            KxPaint.Key(g, R("zoomIn"), "＋", KxKeyKind.Plastic, true, false, _pressed == "zoomIn");
+            KxPaint.Key(g, R("fitAll"), "全览", KxKeyKind.Plastic, true, false, _pressed == "fitAll");
+            KxPaint.Key(g, R("selectAll"), "全选", KxKeyKind.Plastic, _selectAllEnabled, false, _pressed == "selectAll");
+            KxPaint.Key(g, R("focusSel"), "聚焦选区", KxKeyKind.Plastic, true, false, _pressed == "focusSel");
+            KxPaint.Key(g, R("goStart"), "回到开头", KxKeyKind.Plastic, true, false, _pressed == "goStart");
+
+            // ---- 传输排 ----
+            KxPaint.Key(g, R("rew"), "◀ 1s", KxKeyKind.Plastic, _wave.HasAudio, false, _pressed == "rew");
+            KxPaint.Key(g, R("play"), _playLabel, KxKeyKind.Red, _playEnabled, false, _pressed == "play");
+            KxPaint.Key(g, R("stop"), "■", KxKeyKind.Plastic, _stopEnabled, false, _pressed == "stop");
+            KxPaint.Key(g, R("fwd"), "1s ▶", KxKeyKind.Plastic, _wave.HasAudio, false, _pressed == "fwd");
+            KxPaint.Key(g, R("audition"), "试听", KxKeyKind.Plastic, _auditionEnabled, false, _pressed == "audition");
+            KxPaint.Knob(g, R("knobScrub"), "SCRUB", _knobScrubValue, _wave.HasAudio);
+
+            // ---- 导出行 ----
+            for (int i = 0; i < AudioFormats.All.Length; i++)
+            {
+                bool active = _cmbFormat.SelectedIndex == i;
+                KxPaint.Key(g, R("fmt" + i), AudioFormats.All[i].Id.ToUpperInvariant(),
+                    KxKeyKind.Segment, _fmtKeysEnabled, active, _pressed == "fmt" + i);
+            }
+            KxPaint.Key(g, R("openDir"), "打开文件夹", KxKeyKind.Plastic, true, false, _pressed == "openDir");
+            KxPaint.Key(g, R("export"), "⤓ 导出选区", KxKeyKind.Red, _exportEnabled, false, _pressed == "export");
+
+            // ---- MONITOR ----
+            KxPaint.Vu(g, _rcVuL, "L", _vuLShown);
+            KxPaint.Vu(g, _rcVuR, "R", _vuRShown);
+            KxPaint.Knob(g, R("knobMonitor"), "MONITOR LEVEL", _knobMonitorValue, true);
+            KxPaint.Lamp(g, R("lampPhones"), _lampPhonesOn, Kx9.Lamp, "PHONES");
+            float s = _layoutScale;
+            KxPaint.Lamp(g, new Rectangle(_rcMonitor.X + Px(104, s), _rcMonitor.Y + Px(536, s), Px(64, s), Px(40, s)),
+                _lampPowerOn, Kx9.Lamp, "POWER");
+            KxPaint.Lamp(g, new Rectangle(_rcMonitor.X + Px(192, s), _rcMonitor.Y + Px(536, s), Px(64, s), Px(40, s)),
+                _lampSignalOn, Kx9.PlayRed, "SIGNAL");
+        }
+
+        private void EnsureLayers()
+        {
+            if (_caseLayer != null && _contentLayer != null && _staticSize == ClientSize) { return; }
+            if (_caseLayer != null) { _caseLayer.Dispose(); _caseLayer = null; }
+            if (_contentLayer != null) { _contentLayer.Dispose(); _contentLayer = null; }
+
+            _caseLayer = new Bitmap(Math.Max(1, ClientSize.Width), Math.Max(1, ClientSize.Height));
+            using (Graphics g = Graphics.FromImage(_caseLayer))
+            {
+                KxPaint.Case(g, ClientSize);
+            }
+
+            _contentLayer = new Bitmap(Math.Max(1, ClientSize.Width), Math.Max(1, ClientSize.Height));
+            using (Graphics g = Graphics.FromImage(_contentLayer))
+            {
+                float s = _layoutScale;
+                KxPaint.Panel(g, _rcSource, "01 SOURCE", "INPUT");
+                KxPaint.Panel(g, _rcShaping, "02 SHAPING", "SIGNAL");
+                KxPaint.Panel(g, _rcPatch, "03 PATCH", "LINE OUT");
+                KxPaint.Panel(g, _rcWavePanel, "", "");
+                KxPaint.Panel(g, _rcTransport, "", "");
+                KxPaint.Panel(g, _rcExport, "EXPORT", "MASTER");
+                KxPaint.Panel(g, _rcMonitor, "04 MONITOR", "OUT");
+
+                KxPaint.Display(g, _rcSrcDisplay);
+                KxPaint.Display(g, _rcLogDisplay);
+                KxPaint.DisplayCaption(g, _rcLogDisplay, "LINE OUT", "LOG");
+                KxPaint.Display(g, _rcTimeDisplay);
+                KxPaint.DisplayCaption(g, _rcTimeDisplay, "ELAPSED / TOTAL", "");
+
+                KxPaint.Plate(g, _rcPatchPlate,
+                    new string[] { "KX-9 FIELD RECORDER", "INPUT +18 DBU · OUTPUT +4 DBU · SER. 07-114" });
+                KxPaint.Plate(g, _rcMonitorPlate,
+                    new string[] { "KX-9 FIELD RADIO CO.", "TYPE R-9 · SER. 07-114 · 24 V DC" });
+                KxPaint.Grille(g, _rcGrille);
+
+                // 静态说明文字
+                Caption(g, "音质", _rcSource.X + Px(10, s), _rcSource.Y + Px(176, s));
+                Caption(g, "支持 mp3 / m4a / wav / flac / opus / mp4 等",
+                    _rcSource.X + Px(10, s), _rcSource.Y + Px(250, s), Px(300, s));
+                Caption(g, "淡入", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(28, s));
+                Caption(g, "秒", _rcShaping.X + Px(112, s), _rcShaping.Y + Px(28, s));
+                Caption(g, "淡出", _rcShaping.X + Px(136, s), _rcShaping.Y + Px(28, s));
+                Caption(g, "秒", _rcShaping.X + Px(236, s), _rcShaping.Y + Px(28, s));
+                Caption(g, "增益", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(58, s));
+                Caption(g, "dB", _rcShaping.X + Px(112, s), _rcShaping.Y + Px(58, s));
+                Caption(g, "顺序：低切→增益→响度→淡入→淡出",
+                    _rcShaping.X + Px(12, s), _rcShaping.Y + Px(116, s), Px(230, s));
+
+                // 波形区顶部：同步说明 + 选区数值标签
+                RightCaption(g, "48 KHZ · 24-BIT · SYNC", _rcWavePanel.Right - Px(22, s), _rcWavePanel.Y + Px(16, s));
+                Caption(g, "起始", _rcWavePanel.X + Px(12, s), _rcWavePanel.Bottom - Px(58, s));
+                Caption(g, "结束", _rcWavePanel.X + Px(126, s), _rcWavePanel.Bottom - Px(58, s));
+
+                // 监视器
+                CenterCaption(g, "SPEAKER 8Ω · 5W", new Rectangle(_rcMonitor.X + Px(10, s),
+                    _rcMonitor.Y + Px(128, s), _rcMonitor.Width - Px(20, s), Px(20, s)));
+            }
+            _staticSize = ClientSize;
+        }
+        private static void Caption(Graphics g, string text, int x, int y)
+        {
+            TextRenderer.DrawText(g, text, Kx9.Ui8, new Point(x, y), Kx9.PanelText, TextFormatFlags.NoPrefix);
+        }
+
+        private static void Caption(Graphics g, string text, int x, int y, int w)
+        {
+            TextRenderer.DrawText(g, text, Kx9.Ui8, new Rectangle(x, y, w, 20), Kx9.PanelText,
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+
+        private static void RightCaption(Graphics g, string text, int right, int y)
+        {
+            Size sz = TextRenderer.MeasureText(g, text, Kx9.Stencil8);
+            TextRenderer.DrawText(g, text, Kx9.Stencil8, new Point(right - sz.Width, y),
+                Kx9.PanelText, TextFormatFlags.NoPrefix);
+        }
+
+        private static void CenterCaption(Graphics g, string text, Rectangle r)
+        {
+            Kx9.CenterText(g, text, Kx9.Stencil8, Kx9.PanelText, r);
+        }
+
+        private void DrawSourceDisplay(Graphics g)
+        {
+            Rectangle d = _rcSrcDisplay;
+            TextRenderer.DrawText(g, _srcTitle, Kx9.Ui9Bold,
+                new Rectangle(d.X + 8, d.Y + 14, d.Width - 16, 20), Kx9.DisplayText,
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, _srcMeta, Kx9.Ui8,
+                new Rectangle(d.X + 8, d.Y + 36, d.Width - 16, 16), Kx9.DisplayMuted,
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, _downStatus, Kx9.Ui8,
+                new Rectangle(d.X + 8, d.Y + 54, d.Width - 42, 18), Kx9.Amber,
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            Size rs = TextRenderer.MeasureText(g, _srcRight, Kx9.Stencil8);
+            TextRenderer.DrawText(g, _srcRight, Kx9.Stencil8,
+                new Point(d.Right - rs.Width - 8, d.Y + 4), Kx9.DisplayMuted, TextFormatFlags.NoPrefix);
+            KxLampPaint(g, new Rectangle(d.Right - 26, d.Bottom - 20, 9, 9), _srcLamp, Kx9.Lamp);
+        }
+
+        private static void KxLampPaint(Graphics g, Rectangle r, bool on, Color color)
+        {
+            if (on)
+            {
+                using (SolidBrush glow = new SolidBrush(Color.FromArgb(70, color)))
+                {
+                    g.FillEllipse(glow, r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4);
+                }
+            }
+            using (SolidBrush b = new SolidBrush(on ? color : Color.FromArgb(66, 66, 52)))
+            {
+                g.FillEllipse(b, r);
+            }
+            using (Pen p = new Pen(Color.FromArgb(on ? 240 : 90, 20, 20, 14)))
+            {
+                g.DrawEllipse(p, r);
+            }
+        }
+
+        private void DrawTimeText(Graphics g)
+        {
+            Rectangle td = _rcTimeDisplay;
+            TextRenderer.DrawText(g, _timeText, Kx9.Mono11,
+                new Rectangle(td.X + 8, td.Y + 18, td.Width - 16, 26), Kx9.Amber,
+                TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        }
+
+        private void DrawProgress(Graphics g)
+        {
+            float s = _layoutScale;
+            Rectangle r = new Rectangle(_rcSource.X + Px(10, s), _rcSource.Y + Px(230, s),
+                                        _rcSource.Width - Px(20, s), Px(16, s));
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(38, 44, 32))) { g.FillRectangle(tb, r); }
+            if (_progressMarquee)
+            {
+                int w = Math.Max(40, r.Width / 4);
+                int off = (int)(Environment.TickCount % 1200) * (r.Width + w) / 1200 - w;
+                Rectangle m = Rectangle.Intersect(new Rectangle(r.X + off, r.Y, w, r.Height), r);
+                using (SolidBrush b = new SolidBrush(Kx9.Amber)) { g.FillRectangle(b, m); }
+            }
+            else if (_progress > 0)
+            {
+                int w = (int)Math.Round(r.Width * (_progress / 100.0));
+                using (SolidBrush b = new SolidBrush(Kx9.Amber)) { g.FillRectangle(b, r.X, r.Y, w, r.Height); }
+            }
+            using (Pen p = new Pen(Color.FromArgb(96, 102, 78))) { g.DrawRectangle(p, r); }
+        }
+
+        private void DrawTrimCaption(Graphics g)
+        {
+            float s = _layoutScale;
+            Rectangle od = R("openDir");
+            int x = od.Right + Px(6, s);
+            int w = _rcExport.Right - Px(12, s) - x;
+            TextRenderer.DrawText(g, _selLenText, Kx9.Ui8, new Rectangle(x, _rcExport.Y + Px(60, s), Math.Max(40, w), 20),
+                Color.FromArgb(112, 108, 82), TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            Rectangle ex = R("export");
+            TextRenderer.DrawText(g, _exportStatus, Kx9.Ui8,
+                new Rectangle(_rcExport.X + Px(12, s), _rcExport.Y + Px(94, s),
+                              Math.Max(80, ex.Left - Px(12, s) - Px(10, s) - _rcExport.X), 20),
+                Color.FromArgb(112, 108, 82), TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+
+        // ================= 鼠标路由 =================
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        private const int WM_NCLBUTTONDOWN = 0x00A1;
+
+        private string HitId(Point p)
+        {
+            foreach (KeyValuePair<string, Rectangle> kv in _hitFixed)
+            {
+                if (kv.Value.Contains(p)) { return kv.Key; }
+            }
+            Point v = new Point(p.X - _canvas.AutoScrollPosition.X, p.Y - _canvas.AutoScrollPosition.Y);
+            foreach (KeyValuePair<string, Rectangle> kv in _hit)
+            {
+                if (kv.Value.Contains(v)) { return kv.Key; }
+            }
+            return null;
+        }
+
+        private int NonClientHit(Point p)
+        {
+            int edge = Px(6, _layoutScale);
+            bool left = p.X < edge, right = p.X >= ClientSize.Width - edge;
+            bool top = p.Y < edge, bottom = p.Y >= ClientSize.Height - edge;
+            if (top && left) { return 13; }
+            if (top && right) { return 14; }
+            if (bottom && left) { return 16; }
+            if (bottom && right) { return 17; }
+            if (left) { return 10; }
+            if (right) { return 11; }
+            if (top) { return 12; }
+            if (bottom) { return 15; }
+            if (p.Y >= 0 && p.Y < _headerH) { return 2; }
+            return 1;
+        }
+
+        private void BeginSystemDrag(int hit, Point client)
+        {
+            Point sp = PointToScreen(client);
+            IntPtr lp = (IntPtr)((sp.Y << 16) | (sp.X & 0xFFFF));
+            ReleaseCapture();
+            SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)hit, lp);
+        }
+
+        internal void CanvasMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) { return; }
+            string id = HitId(e.Location);
+            if (id != null)
+            {
+                _pressed = id;
+                if (id == "knobScrub" || id == "knobMonitor" || id == "knobTrim")
+                {
+                    _dragging = id;
+                    _dragStart = e.Location;
+                    _dragValue0 = id == "knobScrub" ? _knobScrubValue
+                                : id == "knobMonitor" ? _knobMonitorValue : _knobTrimValue;
+                }
+                _canvas.Invalidate();
+                return;
+            }
+            int hit = NonClientHit(e.Location);
+            if (hit != 1) { BeginSystemDrag(hit, e.Location); }
+        }
+
+        internal void CanvasMouseMove(MouseEventArgs e)
+        {
+            if (_dragging != null)
+            {
+                double v = _dragValue0 + (_dragStart.Y - e.Y) / 120.0;
+                if (v < 0) { v = 0; }
+                if (v > 1) { v = 1; }
+                if (_dragging == "knobScrub") { _knobScrubValue = v; }
+                else if (_dragging == "knobMonitor")
+                {
+                    _knobMonitorValue = v;
+                    _muted = false;
+                    _player.SetVolume(v);
+                }
+                else
+                {
+                    _knobTrimValue = v;
+                    _numGain.Value = ClampNumeric(v * 48.0 - 24.0, _numGain.Minimum, _numGain.Maximum);
+                }
+                _canvas.Invalidate();
+                return;
+            }
+            string id = HitId(e.Location);
+            Cursor want = id != null ? Cursors.Hand
+                        : NonClientHit(e.Location) == 2 ? Cursors.SizeAll
+                        : NonClientHit(e.Location) != 1 ? Cursors.SizeNWSE
+                        : Cursors.Default;
+            if (_canvas.Cursor != want) { _canvas.Cursor = want; }
+        }
+
+        internal void CanvasMouseUp(MouseEventArgs e)
+        {
+            if (_dragging != null)
+            {
+                if (_dragging == "knobScrub" && _wave.Duration > 0)
+                {
+                    SeekTo(_knobScrubValue * _wave.Duration);
+                }
+                _dragging = null;
+            }
+            else if (_pressed != null && HitId(e.Location) == _pressed)
+            {
+                InvokeKey(_pressed);
+            }
+            _pressed = null;
+            _canvas.Invalidate();
+        }
+
+        internal void CanvasMouseLeave()
+        {
+            if (_pressed != null || _dragging != null)
+            {
+                _pressed = null;
+                _dragging = null;
+                _canvas.Invalidate();
+            }
+        }
+
+        internal void CanvasDoubleClick()
+        {
+            Point p = _canvas.PointToClient(MousePosition);
+            if (p.Y >= 0 && p.Y < _headerH && HitId(p) == null) { OnToggleMaximize(); }
+        }
+
+        private void InvokeKey(string id)
+        {
+            if (id == "winMin") { WindowState = FormWindowState.Minimized; return; }
+            if (id == "winMax") { OnToggleMaximize(); return; }
+            if (id == "winClose") { Close(); return; }
+            if (id == "tabWave") { SetWaveTab(false); return; }
+            if (id == "tabChart") { SetWaveTab(true); return; }
+            if (id.StartsWith("fmt", StringComparison.Ordinal))
+            {
+                int idx;
+                if (int.TryParse(id.Substring(3), out idx) && idx >= 0 && idx < AudioFormats.All.Length)
+                {
+                    _cmbFormat.SelectedIndex = idx;
+                }
+                return;
+            }
+            if (id == "lowcut") { _chkLowCut.Checked = !_chkLowCut.Checked; return; }
+            if (id == "loudnorm") { _chkLoudnorm.Checked = !_chkLoudnorm.Checked; return; }
+            if (id == "lampPhones")
+            {
+                _muted = !_muted;
+                _player.SetVolume(_muted ? 0 : _knobMonitorValue);
+                UpdateVu();
+                return;
+            }
+            if (id == "paste") { OnPaste(null, EventArgs.Empty); return; }
+            if (id == "browse") { OnBrowse(null, EventArgs.Empty); return; }
+            if (id == "download") { if (_downloadEnabled) { OnDownload(null, EventArgs.Empty); } return; }
+            if (id == "video") { if (_videoEnabled) { OnDownloadVideo(null, EventArgs.Empty); } return; }
+            if (id == "cancel") { if (_cancelEnabled) { OnCancel(null, EventArgs.Empty); } return; }
+            if (id == "play") { if (_playEnabled) { OnPlayPause(null, EventArgs.Empty); } return; }
+            if (id == "stop") { if (_stopEnabled) { OnStop(null, EventArgs.Empty); } return; }
+            if (id == "audition") { if (_auditionEnabled) { OnAudition(null, EventArgs.Empty); } return; }
+            if (id == "rew") { SeekTo(_wave.Position - 1.0); return; }
+            if (id == "fwd") { SeekTo(_wave.Position + 1.0); return; }
+            if (id == "markStart") { OnMarkStart(null, EventArgs.Empty); return; }
+            if (id == "markEnd") { OnMarkEnd(null, EventArgs.Empty); return; }
+            if (id == "zoomOut") { OnZoomOut(null, EventArgs.Empty); return; }
+            if (id == "zoomIn") { OnZoomIn(null, EventArgs.Empty); return; }
+            if (id == "fitAll") { OnFitAll(null, EventArgs.Empty); return; }
+            if (id == "selectAll") { OnSelectAll(null, EventArgs.Empty); return; }
+            if (id == "focusSel") { OnFitSelection(null, EventArgs.Empty); return; }
+            if (id == "goStart") { OnGoStart(null, EventArgs.Empty); return; }
+            if (id == "openDir") { OnOpenFolder(null, EventArgs.Empty); return; }
+            if (id == "export") { if (_exportEnabled) { OnExport(null, EventArgs.Empty); } return; }
+        }
+
+        private void SetWaveTab(bool chart)
+        {
+            _tabChart = chart;
+            if (_wave != null) { _wave.ChartMode = chart; _wave.Invalidate(); }
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        // ================= 状态同步 =================
+        private void SyncFormatKeys()
+        {
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        private void UpdateSourceDisplay()
+        {
+            if (_canvas == null) { return; }
+            string raw = _txtUrl == null ? "" : (_txtUrl.Text ?? "").Trim();
+            if (_session != null && !string.IsNullOrEmpty(_session.Title)) { _srcTitle = _session.Title; }
+            else if (raw.Length > 0)
+            {
+                _srcTitle = raw;
+                try
+                {
+                    string fn = System.IO.Path.GetFileName(raw);
+                    if (!string.IsNullOrEmpty(fn)) { _srcTitle = fn; }
+                }
+                catch (Exception) { }
+            }
+            else { _srcTitle = "NO SOURCE"; }
+            _srcMeta = _session != null
+                ? Fmt.Clock(_session.Duration) + "  " + (_session.FormatNote == null ? "" : _session.FormatNote)
+                : "粘贴网址或选择/拖入文件";
+            _srcRight = _session != null ? "48 KHZ · 24-BIT" : "STANDBY";
+            _srcLamp = _session != null;
+            _canvas.Invalidate();
+        }
+
+        private void UpdateVu()
+        {
+            if (_canvas == null) { return; }
+            double level = 0;
+            float[] pk = _wave.Peaks;
+            if (pk != null && pk.Length > 0 && _wave.Duration > 0)
+            {
+                int i = (int)Math.Round(_wave.Position / _wave.Duration * (pk.Length - 1));
+                if (i < 0) { i = 0; }
+                if (i >= pk.Length) { i = pk.Length - 1; }
+                level = pk[i];
+                if (level < 0) { level = 0; }
+                if (level > 1) { level = 1; }
+                level = Math.Sqrt(level);
+            }
+            _vuLShown = AdvanceVu(_vuLShown, level);
+            _vuRShown = AdvanceVu(_vuRShown, level * 0.85);
+            _lampPhonesOn = _player.IsOpen && !_muted;
+            _lampPowerOn = _toolsReady || _session != null;
+            _lampSignalOn = _player.IsPlaying || _busy;
+            if (_wave.Duration > 0) { _knobScrubValue = _wave.Position / _wave.Duration; }
+            _canvas.Invalidate();
+        }
+
+        private static double AdvanceVu(double shown, double target)
+        {
+            double v = target > shown ? shown + (target - shown) * 0.55 : shown + (target - shown) * 0.16;
+            if (v < 0) { v = 0; }
+            if (v > 1) { v = 1; }
+            return v;
+        }
+
+        private void SetDownStatus(string s) { _downStatus = s ?? ""; if (_canvas != null) { _canvas.Invalidate(); } }
+        private void SetExportStatus(string s) { _exportStatus = s ?? ""; if (_canvas != null) { _canvas.Invalidate(); } }
+        private void SetTimeText(string s) { _timeText = s ?? ""; if (_canvas != null) { _canvas.Invalidate(); } }
+        private void SetSelLenText(string s) { _selLenText = s ?? ""; if (_canvas != null) { _canvas.Invalidate(); } }
+
+        private void SetProgress(int pct)
+        {
+            _progressMarquee = pct < 0;
+            if (pct >= 0) { _progress = pct > 100 ? 100 : pct; }
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        private void SetProgressMarquee(bool marquee)
+        {
+            _progressMarquee = marquee;
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        private void SetProgressValue(int v)
+        {
+            _progress = v < 0 ? 0 : (v > 100 ? 100 : v);
+            if (_canvas != null) { _canvas.Invalidate(); }
         }
 
         private void OnToggleMaximize()
@@ -116,799 +903,15 @@ namespace MediaAudioExtractor
             }
         }
 
-        // KxRoot 双击标题区时调用（root 是子控件，不能直接依赖系统 caption 处理）
         internal void ProbeToggleMaximize() { OnToggleMaximize(); }
-
-        private static Panel MakeColumn(int width, int height)
-        {
-            Panel p = new Panel();
-            p.Width = width;
-            p.Height = height;
-            p.BackColor = Color.Transparent;
-            return p;
-        }
-
-        private static Panel MakeGap(int h)
-        {
-            Panel p = new Panel();
-            p.Dock = DockStyle.Top;
-            p.Height = h;
-            p.BackColor = Color.Transparent;
-            return p;
-        }
-
-        // ---------------- 左列：01 SOURCE / 02 SHAPING / 03 PATCH ----------------
-        private void BuildLeftColumn(Panel col)
-        {
-            _patchPanel = new KxPanel();
-            _patchPanel.Title = "03 PATCH";
-            _patchPanel.RightNote = "LINE OUT";
-            _patchPanel.Dock = DockStyle.Fill;
-
-            KxPanel shaping = new KxPanel();
-            shaping.Title = "02 SHAPING";
-            shaping.RightNote = "SIGNAL";
-            shaping.Dock = DockStyle.Top;
-            shaping.Height = ShapingH;
-
-            KxPanel src = new KxPanel();
-            src.Title = "01 SOURCE";
-            src.RightNote = "INPUT";
-            src.Dock = DockStyle.Top;
-            src.Height = SrcH;
-
-            // ---- 01 SOURCE ----
-            _srcDisplay = new KxDisplay();
-            _srcDisplay.Location = new Point(10, 28);
-            _srcDisplay.Size = new Size(300, 80);
-
-            _lblFileInfo = new Label();
-            _lblFileInfo.AutoSize = false;
-            _lblFileInfo.Text = "NO SOURCE";
-            _lblFileInfo.Font = Kx9.Ui9Bold;
-            _lblFileInfo.Tag = "lcd";
-            _lblFileInfo.Location = new Point(8, 16);
-            _lblFileInfo.Size = new Size(280, 20);
-            _lblFileInfo.AutoEllipsis = true;
-
-            _lblMeta = new Label();
-            _lblMeta.AutoSize = false;
-            _lblMeta.Text = "粘贴网址或选择文件";
-            _lblMeta.Font = Kx9.Ui8;
-            _lblMeta.Tag = "lcdfaint";
-            _lblMeta.Location = new Point(8, 38);
-            _lblMeta.Size = new Size(280, 16);
-            _lblMeta.AutoEllipsis = true;
-
-            _lblDownStatus = new Label();
-            _lblDownStatus.AutoSize = false;
-            _lblDownStatus.Text = "";
-            _lblDownStatus.Font = Kx9.Ui8;
-            _lblDownStatus.Tag = "accent";
-            _lblDownStatus.Location = new Point(8, 56);
-            _lblDownStatus.Size = new Size(262, 18);
-            _lblDownStatus.AutoEllipsis = true;
-
-            _srcDisplay.Controls.AddRange(new Control[] { _lblFileInfo, _lblMeta, _lblDownStatus });
-
-            _txtUrl = new TextBox();
-            _txtUrl.Location = new Point(10, 112);
-            _txtUrl.Size = new Size(206, 23);
-
-            _btnPaste = MakeKey("粘贴", 222, 111, 88, 25);
-            _btnPaste.Click += OnPaste;
-
-            _btnDownload = MakeKey("① 下载音频", 10, 142, 112, 28);
-            _btnDownload.Font = Kx9.Ui9Bold;
-            _btnDownload.Click += OnDownload;
-
-            _btnVideo = MakeKey("下载视频", 126, 142, 92, 28);
-            _btnVideo.Click += OnDownloadVideo;
-            _btnVideo.Visible = false;
-
-            _btnCancel = MakeKey("取消", 222, 142, 88, 28);
-            _btnCancel.Click += OnCancel;
-
-            Label lQuality = MakeCaption("音质", 10, 176, 38);
-            _cmbQuality = new ComboBox();
-            _cmbQuality.Location = new Point(52, 174);
-            _cmbQuality.Size = new Size(148, 23);
-            _cmbQuality.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbQuality.Items.AddRange(new object[]
-            {
-                "最好音质（自动）", "标准（≤128 kbps）", "省流量（≤64 kbps）"
-            });
-            _cmbQuality.SelectedIndex = 0;
-
-            _txtOut = new TextBox();
-            _txtOut.Location = new Point(10, 202);
-            _txtOut.Size = new Size(226, 23);
-
-            _btnBrowse = MakeKey("浏览…", 242, 201, 68, 25);
-            _btnBrowse.Click += OnBrowse;
-
-            _barDown = new FlatProgress();
-            _barDown.Location = new Point(10, 230);
-            _barDown.Size = new Size(300, 16);
-
-            Label lHint = MakeCaption("支持 mp3 / m4a / wav / flac / opus / mp4 等", 10, 250, 300);
-            lHint.Tag = "muted";
-            lHint.Font = Kx9.Ui8;
-
-            src.Controls.AddRange(new Control[] { _srcDisplay, _txtUrl, _btnPaste,
-                                                  _btnDownload, _btnVideo, _btnCancel,
-                                                  lQuality, _cmbQuality, _txtOut, _btnBrowse,
-                                                  _barDown, lHint });
-
-            // ---- 02 SHAPING ----
-            Label lFadeIn = MakeCaption("淡入", 12, 28, 32);
-            _numFadeIn = MakeNum(46, 26, 64);
-            _numFadeIn.DecimalPlaces = 1;
-            _numFadeIn.Increment = 0.5m;
-            _numFadeIn.Minimum = 0;
-            _numFadeIn.Maximum = (decimal)ExportOptions.MaxFadeSec;
-            Label lSec1 = MakeCaption("秒", 112, 28, 20);
-
-            Label lFadeOut = MakeCaption("淡出", 136, 28, 32);
-            _numFadeOut = MakeNum(170, 26, 64);
-            _numFadeOut.DecimalPlaces = 1;
-            _numFadeOut.Increment = 0.5m;
-            _numFadeOut.Minimum = 0;
-            _numFadeOut.Maximum = (decimal)ExportOptions.MaxFadeSec;
-            Label lSec2 = MakeCaption("秒", 236, 28, 20);
-
-            Label lGain = MakeCaption("增益", 12, 58, 32);
-            _numGain = MakeNum(46, 56, 64);
-            _numGain.DecimalPlaces = 1;
-            _numGain.Increment = 0.5m;
-            _numGain.Minimum = (decimal)ExportOptions.MinGainDb;
-            _numGain.Maximum = (decimal)ExportOptions.MaxGainDb;
-            Label lDb = MakeCaption("dB", 112, 58, 24);
-
-            _chkLowCut = new KxToggle();
-            _chkLowCut.Text = "低切 80Hz";
-            _chkLowCut.Location = new Point(12, 86);
-            _chkLowCut.Size = new Size(104, 22);
-            _chkLowCut.FlatStyle = FlatStyle.Flat;
-
-            _chkLoudnorm = new KxToggle();
-            _chkLoudnorm.Text = "响度标准化";
-            _chkLoudnorm.Location = new Point(128, 86);
-            _chkLoudnorm.Size = new Size(110, 22);
-            _chkLoudnorm.FlatStyle = FlatStyle.Flat;
-
-            Label lOrder = MakeCaption("顺序：低切→增益→响度→淡入→淡出", 12, 116, 230);
-            lOrder.Tag = "muted";
-            lOrder.Font = Kx9.Ui8;
-
-            _knobTrim = new KxKnob();
-            _knobTrim.Caption = "TRIM";
-            _knobTrim.Interactive = true;
-            _knobTrim.Location = new Point(250, 72);
-            _knobTrim.Size = new Size(58, 76);
-            _knobTrim.Cursor = Cursors.Hand;
-            _knobTrim.Value = 0.5;
-            _knobTrim.ValueCommitted += delegate
-            {
-                double db = Math.Round(_knobTrim.Value * 48.0 - 24.0, 1, MidpointRounding.AwayFromZero);
-                _numGain.Value = ClampNumeric(db, _numGain.Minimum, _numGain.Maximum);
-            };
-            _tips.SetToolTip(_knobTrim, "输出微调 = 增益（−24 ~ +24 dB）");
-
-            shaping.Controls.AddRange(new Control[] { lFadeIn, _numFadeIn, lSec1,
-                                                      lFadeOut, _numFadeOut, lSec2,
-                                                      lGain, _numGain, lDb,
-                                                      _chkLowCut, _chkLoudnorm, lOrder, _knobTrim });
-
-            // ---- 03 PATCH ----
-            _logDisplay = new KxDisplay();
-            _logDisplay.Caption = "LINE OUT";
-            _logDisplay.RightTop = "LOG";
-            _logDisplay.Location = new Point(10, 28);
-            _logDisplay.Size = new Size(300, 120);
-
-            _txtLog = new TextBox();
-            _txtLog.Location = new Point(8, 22);
-            _txtLog.Size = new Size(284, 90);
-            _txtLog.Multiline = true;
-            _txtLog.ReadOnly = true;
-            _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.WordWrap = false;
-            _txtLog.Tag = "log";
-            _logDisplay.Controls.Add(_txtLog);
-
-            _patchPlate = new KxPlate();
-            _patchPlate.Lines = new string[] { "KX-9 FIELD RECORDER", "INPUT +18 DBU · OUTPUT +4 DBU · SER. 07-114" };
-            _patchPlate.Location = new Point(10, 154);
-            _patchPlate.Size = new Size(300, 34);
-
-            _patchPanel.Controls.AddRange(new Control[] { _logDisplay, _patchPlate });
-
-            col.Controls.Add(_patchPanel);
-            col.Controls.Add(MakeGap(10));
-            col.Controls.Add(shaping);
-            col.Controls.Add(MakeGap(10));
-            col.Controls.Add(src);
-        }
-
-        // ---------------- 中列：走纸波形 + 传输排 + 导出行 ----------------
-        private void BuildCenterColumn(Panel col)
-        {
-            Panel bottomBox = new Panel();
-            bottomBox.Dock = DockStyle.Bottom;
-            bottomBox.Height = BottomBoxH;
-            bottomBox.BackColor = Color.Transparent;
-
-            _exportPanel = new KxPanel();
-            _exportPanel.Title = "EXPORT";
-            _exportPanel.RightNote = "MASTER";
-            _exportPanel.Dock = DockStyle.Fill;
-
-            _transportPanel = new KxPanel();
-            _transportPanel.Padding = new Padding(10, 8, 10, 8);
-            _transportPanel.Dock = DockStyle.Top;
-            _transportPanel.Height = TransportH;
-
-            _wavePanel = new KxPanel();
-            _wavePanel.Padding = new Padding(10, 10, 10, 10);
-            _wavePanel.Dock = DockStyle.Fill;
-
-            // ---- 走纸区 ----
-            _btnTabWave = MakeKey("WAVEFORM", 12, 12, 104, 26, KxKeyKind.Amber);
-            _btnTabChart = MakeKey("CHART", 122, 12, 88, 26, KxKeyKind.Plastic);
-            _btnTabWave.Click += delegate { SetWaveTab(false); };
-            _btnTabChart.Click += delegate { SetWaveTab(true); };
-            Label lSync = MakeCaption("48 KHZ · 24-BIT · SYNC", 340, 16, 200);
-            lSync.Tag = "muted";
-            lSync.Font = Kx9.Stencil8;
-            lSync.TextAlign = ContentAlignment.MiddleRight;
-
-            _wave = new WaveformView();
-            _wave.Location = new Point(12, 46);
-            _wave.Size = new Size(520, 380);
-            _wave.SelectionChanged += OnWaveSelection;
-            _wave.SeekRequested += OnWaveSeek;
-            _wave.ViewChanged += OnWaveViewChanged;
-            _wave.PositionPreview += delegate(object s, EventArgs e) { UpdateTimeLabel(); };
-
-            // 选区数值行（两行，底部对齐）
-            Label lStart = MakeCaption("起始", 12, 0, 34);
-            _numStart = MakeNum(48, 0, 74);
-            _numStart.DecimalPlaces = 1;
-            _numStart.Increment = 1;
-            _numStart.Maximum = 100000;
-            _numStart.ValueChanged += OnSelectionNumbers;
-            Label lEnd = MakeCaption("结束", 126, 0, 34);
-            _numEnd = MakeNum(162, 0, 74);
-            _numEnd.DecimalPlaces = 1;
-            _numEnd.Increment = 1;
-            _numEnd.Maximum = 100000;
-            _numEnd.ValueChanged += OnSelectionNumbers;
-
-            _btnSelectAll = MakeKey("全选", 244, 0, 64, 28);
-            _btnSelectAll.Click += OnSelectAll;
-            KxButton btnFocus = MakeKey("聚焦选区", 312, 0, 78, 28);
-            btnFocus.Click += OnFitSelection;
-            KxButton btnZero = MakeKey("回到开头", 394, 0, 82, 28);
-            btnZero.Click += OnGoStart;
-
-            _btnMarkStart = MakeKey("起点=播放头", 12, 0, 92, 28);
-            _btnMarkStart.Click += OnMarkStart;
-            _btnMarkEnd = MakeKey("终点=播放头", 108, 0, 92, 28);
-            _btnMarkEnd.Click += OnMarkEnd;
-            KxButton btnZoomOut = MakeKey("－", 204, 0, 44, 28);
-            btnZoomOut.Click += OnZoomOut;
-            KxButton btnZoomIn = MakeKey("＋", 252, 0, 44, 28);
-            btnZoomIn.Click += OnZoomIn;
-            KxButton btnFitAll = MakeKey("全览", 300, 0, 60, 28);
-            btnFitAll.Click += OnFitAll;
-
-            _rowA = new Control[] { lStart, _numStart, lEnd, _numEnd,
-                                    _btnSelectAll, btnFocus, btnZero };
-            _rowB = new Control[] { _btnMarkStart, _btnMarkEnd, btnZoomOut, btnZoomIn, btnFitAll };
-
-            _wavePanel.Controls.AddRange(new Control[] { _btnTabWave, _btnTabChart, lSync, _wave });
-            _wavePanel.Controls.AddRange(_rowA);
-            _wavePanel.Controls.AddRange(_rowB);
-
-            // ---- 传输排 ----
-            _btnRew = MakeKey("◀ 1s", 12, 22, 46, 42);
-            _btnRew.Click += delegate { SeekTo(_wave.Position - 1.0); };
-            _btnPlay = MakeKey("▶ 播放", 64, 22, 68, 42, KxKeyKind.Red);
-            _btnPlay.Font = Kx9.Ui9Bold;
-            _btnPlay.Click += OnPlayPause;
-            _btnStop = MakeKey("■", 138, 22, 46, 42);
-            _btnStop.Click += OnStop;
-            _btnFwd = MakeKey("1s ▶", 190, 22, 46, 42);
-            _btnFwd.Click += delegate { SeekTo(_wave.Position + 1.0); };
-            _btnAudition = MakeKey("试听", 450, 22, 66, 42);
-            _btnAudition.Click += OnAudition;
-
-            KxDisplay timeDisplay = new KxDisplay();
-            timeDisplay.Location = new Point(244, 20);
-            timeDisplay.Size = new Size(160, 50);
-            timeDisplay.Caption = "ELAPSED / TOTAL";
-            _lblTime = new Label();
-            _lblTime.AutoSize = false;
-            _lblTime.Text = "00:00.0 / 00:00.0";
-            _lblTime.Font = Kx9.Mono11;
-            _lblTime.Tag = "accent";
-            _lblTime.Location = new Point(8, 18);
-            _lblTime.Size = new Size(144, 26);
-            _lblTime.TextAlign = ContentAlignment.MiddleLeft;
-            timeDisplay.Controls.Add(_lblTime);
-
-            _knobScrub = new KxKnob();
-            _knobScrub.Caption = "SCRUB";
-            _knobScrub.Interactive = true;
-            _knobScrub.Location = new Point(524, 14);
-            _knobScrub.Size = new Size(58, 66);
-            _knobScrub.Cursor = Cursors.Hand;
-            _knobScrub.ValueCommitted += delegate
-            {
-                if (_wave.Duration > 0) { SeekTo(_knobScrub.Value * _wave.Duration); }
-            };
-
-            _transportPanel.Controls.AddRange(new Control[] { _btnRew, _btnPlay, _btnStop, _btnFwd,
-                                                               timeDisplay, _btnAudition, _knobScrub });
-
-            // ---- 导出行 ----
-            _fmtKeys = new KxButton[AudioFormats.All.Length];
-            for (int i = 0; i < AudioFormats.All.Length; i++)
-            {
-                int idx = i;
-                KxButton k = MakeKey(AudioFormats.All[i].Id.ToUpperInvariant(),
-                                     12 + i * 55, 26, 50, 26, KxKeyKind.Segment);
-                k.Click += delegate { _cmbFormat.SelectedIndex = idx; };
-                _fmtKeys[i] = k;
-                _exportPanel.Controls.Add(k);
-            }
-
-            _cmbFormat = new ComboBox();
-            _cmbFormat.Location = new Point(288, 26);
-            _cmbFormat.Size = new Size(78, 25);
-            _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
-            _cmbFormat.Items.AddRange(AudioFormats.DisplayNames());
-            _cmbFormat.SelectedIndex = 0;
-
-            _cmbBitrate = new ComboBox();
-            _cmbBitrate.Location = new Point(372, 26);
-            _cmbBitrate.Size = new Size(72, 25);
-            _cmbBitrate.DropDownStyle = ComboBoxStyle.DropDownList;
-
-            _txtName = new TextBox();
-            _txtName.Location = new Point(12, 58);
-            _txtName.Size = new Size(300, 23);
-            _txtName.TextChanged += OnNameChanged;
-
-            _btnOpenDir = MakeKey("打开文件夹", 318, 57, 80, 25);
-            _btnOpenDir.Click += OnOpenFolder;
-
-            _lblSelLen = new Label();
-            _lblSelLen.AutoSize = false;
-            _lblSelLen.Text = "选区时长：0.0 秒";
-            _lblSelLen.Location = new Point(404, 60);
-            _lblSelLen.Size = new Size(140, 20);
-            _lblSelLen.Tag = "muted";
-            _lblSelLen.AutoEllipsis = true;
-
-            _lblExportStatus = new Label();
-            _lblExportStatus.AutoSize = false;
-            _lblExportStatus.Text = "尚未载入音频。";
-            _lblExportStatus.Location = new Point(12, 94);
-            _lblExportStatus.Size = new Size(400, 20);
-            _lblExportStatus.Tag = "muted";
-            _lblExportStatus.AutoEllipsis = true;
-
-            _btnExport = MakeKey("⤓ 导出选区", 418, 90, 124, 32, KxKeyKind.Red);
-            _btnExport.Font = Kx9.Ui9Bold;
-            _btnExport.Click += OnExport;
-
-            _exportPanel.Controls.AddRange(new Control[] { _cmbFormat, _cmbBitrate,
-                                                            _txtName, _btnOpenDir, _lblSelLen,
-                                                            _lblExportStatus, _btnExport });
-
-            bottomBox.Controls.Add(_exportPanel);
-            bottomBox.Controls.Add(MakeGap(10));
-            bottomBox.Controls.Add(_transportPanel);
-
-            col.Controls.Add(_wavePanel);
-            col.Controls.Add(bottomBox);
-        }
-
-        private void SetWaveTab(bool chart)
-        {
-            if (_wave == null) { return; }
-            _wave.ChartMode = chart;
-            _btnTabWave.Kind = chart ? KxKeyKind.Plastic : KxKeyKind.Amber;
-            _btnTabChart.Kind = chart ? KxKeyKind.Amber : KxKeyKind.Plastic;
-            _btnTabWave.Invalidate();
-            _btnTabChart.Invalidate();
-            _wave.Invalidate();
-        }
-
-        // ---------------- 右列：04 MONITOR ----------------
-        private void BuildRightColumn(Panel col)
-        {
-            _monitorPanel = new KxPanel();
-            _monitorPanel.Title = "04 MONITOR";
-            _monitorPanel.RightNote = "OUT";
-            _monitorPanel.Dock = DockStyle.Fill;
-
-            _vuL = new VuMeter();
-            _vuL.Title = "L";
-            _vuL.Location = new Point(10, 28);
-            _vuL.Size = new Size(128, 92);
-            _vuR = new VuMeter();
-            _vuR.Title = "R";
-            _vuR.Offset = 1.0;
-            _vuR.Location = new Point(146, 28);
-            _vuR.Size = new Size(128, 92);
-
-            Label lSpk = MakeCaption("SPEAKER 8Ω · 5W", 10, 128, 272);
-            lSpk.TextAlign = ContentAlignment.MiddleCenter;
-            lSpk.Font = Kx9.Stencil8;
-            lSpk.Tag = "muted";
-
-            SpeakerGrille grille = new SpeakerGrille();
-            grille.Location = new Point(34, 148);
-            grille.Size = new Size(224, 224);
-
-            _knobMonitor = new KxKnob();
-            _knobMonitor.Caption = "MONITOR LEVEL";
-            _knobMonitor.Location = new Point(70, 380);
-            _knobMonitor.Size = new Size(152, 142);
-            _knobMonitor.Interactive = true;
-            _knobMonitor.Value = 1.0;
-            _knobMonitor.Cursor = Cursors.Hand;
-            _knobMonitor.ValueCommitted += delegate
-            {
-                _muted = false;
-                _player.SetVolume(_knobMonitor.Value);
-                UpdateVu();
-            };
-            _tips.SetToolTip(_knobMonitor, "试听音量");
-
-            _lampPhones = new KxLamp();
-            _lampPhones.Caption = "PHONES";
-            _lampPhones.Location = new Point(16, 536);
-            _lampPhones.Size = new Size(64, 40);
-            _lampPhones.Cursor = Cursors.Hand;
-            _lampPhones.Click += delegate
-            {
-                _muted = !_muted;
-                _player.SetVolume(_muted ? 0 : _knobMonitor.Value);
-                UpdateVu();
-            };
-            _tips.SetToolTip(_lampPhones, "点击静音 / 恢复");
-
-            _lampPower = new KxLamp();
-            _lampPower.Caption = "POWER";
-            _lampPower.Location = new Point(104, 536);
-            _lampPower.Size = new Size(64, 40);
-
-            _lampSignal = new KxLamp();
-            _lampSignal.Caption = "SIGNAL";
-            _lampSignal.LampColor = Kx9.PlayRed;
-            _lampSignal.Location = new Point(192, 536);
-            _lampSignal.Size = new Size(64, 40);
-
-            _monitorPlate = new KxPlate();
-            _monitorPlate.Lines = new string[] { "KX-9 FIELD RADIO CO.", "TYPE R-9 · SER. 07-114 · 24 V DC" };
-            _monitorPlate.Location = new Point(10, 702);
-            _monitorPlate.Size = new Size(272, 36);
-
-            _monitorPanel.Controls.AddRange(new Control[] { _vuL, _vuR, lSpk, grille,
-                                                            _knobMonitor, _lampPhones, _lampPower, _lampSignal,
-                                                            _monitorPlate });
-            col.Controls.Add(_monitorPanel);
-        }
-
-        // ---------------- 自适应布局 ----------------
-        /// <summary>
-        /// 当前界面相对 96 DPI / 默认字号的实际缩放。
-        /// 优先从已被 WinForms 自动缩放过的控件反推（可同时覆盖 DPI 缩放与系统「文字大小」
-        /// 设置），拿不到时退回 DPI。
-        /// </summary>
-        private float UiScale()
-        {
-            float s = 0f;
-            try
-            {
-                if (_btnWinClose != null && _btnWinClose.Height > 0) { s = _btnWinClose.Height / 22f; }
-            }
-            catch (Exception) { }
-            if (s <= 0)
-            {
-                try
-                {
-                    using (Graphics g = CreateGraphics()) { s = g.DpiX / 96f; }
-                }
-                catch (Exception) { }
-            }
-            if (s <= 0 || s > 4) { s = 1f; }
-            return s;
-        }
-
-        private static int Px(int v, float s) { return (int)Math.Round(v * s); }
-
-        private void LayoutWindowKeys(float s)
-        {
-            if (_btnWinClose == null || _root == null) { return; }
-            int kw = _btnWinClose.Width;
-            int right = _root.ClientSize.Width - Px(24, s);
-            _btnWinClose.Location = new Point(right - kw, Px(12, s));
-            _btnWinMax.Location = new Point(_btnWinClose.Left - Px(6, s) - kw, Px(12, s));
-            _btnWinMin.Location = new Point(_btnWinMax.Left - Px(6, s) - kw, Px(12, s));
-        }
-
-        private void LayoutKx9()
-        {
-            if (_wavePanel == null || _wave == null) { return; }
-            float s = UiScale();
-
-            // 内容区：三列保持最小尺寸，窗口更小时由 _content 的 AutoScroll 提供滚动条
-            int headerH = Px(56, s);
-            int footerH = Px(36, s);
-            int contentH = Math.Max(0, ClientSize.Height - headerH - footerH);
-            _content.SetBounds(0, headerH, ClientSize.Width, contentH);
-            int colH = Math.Max(Px(720, s), contentH);
-            int centerW = Math.Max(Px(576, s),
-                _content.ClientSize.Width - Px(52, s) - Px(ColLeftW, s) - Px(ColRightW, s));
-            _colLeft.SetBounds(Px(28, s), 0, Px(ColLeftW, s), colH);
-            _colCenter.SetBounds(_colLeft.Left + _colLeft.Width, 0, centerW, colH);
-            _colRight.SetBounds(_colCenter.Left + centerW, 0, Px(ColRightW, s), colH);
-            if (_root != null) { _root.CaptionHeight = headerH; }
-            LayoutWindowKeys(s);
-            // 内容完全放得下时把滚动位置归零，避免缩放来回后残留偏移
-            if (_content.ClientSize.Width >= _colRight.Right && _content.ClientSize.Height >= colH)
-            {
-                _content.AutoScrollPosition = Point.Empty;
-            }
-
-            // 走纸区
-            int pw = _wavePanel.ClientSize.Width;
-            int ph = _wavePanel.ClientSize.Height;
-            _wave.SetBounds(Px(12, s), Px(46, s),
-                Math.Max(Px(120, s), pw - Px(24, s)),
-                Math.Max(Px(80, s), ph - Px(46, s) - Px(66, s)));
-            int rowA = ph - Px(62, s);
-            int rowB = ph - Px(31, s);
-            for (int i = 0; i < _rowA.Length; i++)
-            {
-                bool isLabel = _rowA[i] is Label;
-                _rowA[i].Top = rowA + (isLabel ? Px(4, s) : 0);
-            }
-            for (int i = 0; i < _rowB.Length; i++) { _rowB[i].Top = rowB; }
-
-            // 传输排：右侧控件贴右
-            int tw = _transportPanel.ClientSize.Width;
-            _knobScrub.Left = tw - Px(10, s) - _knobScrub.Width;
-            _btnAudition.Left = _knobScrub.Left - Px(8, s) - _btnAudition.Width;
-
-            // 导出行
-            int ew = _exportPanel.ClientSize.Width;
-            _btnExport.Left = ew - Px(12, s) - _btnExport.Width;
-            _txtName.Width = Math.Max(Px(120, s), _btnOpenDir.Left - Px(12, s) - Px(6, s));
-            _lblSelLen.Left = _btnOpenDir.Right + Px(6, s);
-            _lblSelLen.Width = Math.Max(Px(60, s), ew - Px(12, s) - _lblSelLen.Left);
-            _lblExportStatus.Width = Math.Max(Px(120, s), _btnExport.Left - Px(12, s) - Px(10, s));
-
-            // 03 PATCH：日志窗随面板高度伸缩，铭牌贴底
-            int pph = _patchPanel.ClientSize.Height;
-            _patchPlate.Top = pph - Px(10, s) - _patchPlate.Height;
-            int logH = Math.Max(Px(50, s), _patchPlate.Top - Px(6, s) - Px(28, s));
-            _logDisplay.Height = logH;
-            _txtLog.Height = Math.Max(Px(20, s), logH - Px(30, s));
-
-            // 04 MONITOR：铭牌贴底
-            _monitorPlate.Top = _monitorPanel.ClientSize.Height - Px(10, s) - _monitorPlate.Height;
-        }
-
-        // ---------------- 小工具 ----------------
-        private static KxButton MakeKey(string text, int x, int y, int w, int h)
-        {
-            return MakeKey(text, x, y, w, h, KxKeyKind.Plastic);
-        }
-
-        private static KxButton MakeKey(string text, int x, int y, int w, int h, KxKeyKind kind)
-        {
-            KxButton b = new KxButton();
-            b.Kind = kind;
-            b.Text = text;
-            b.Location = new Point(x, y);
-            b.Size = new Size(w, h);
-            return b;
-        }
-
-        private static Label MakeCaption(string text, int x, int y, int w)
-        {
-            Label l = new Label();
-            l.Text = text;
-            l.Location = new Point(x, y);
-            l.AutoSize = w <= 0;
-            if (w > 0) { l.Size = new Size(w, 20); }
-            l.TextAlign = ContentAlignment.MiddleLeft;
-            return l;
-        }
-
-        private static NumericUpDown MakeNum(int x, int y, int w)
-        {
-            NumericUpDown n = new NumericUpDown();
-            n.Location = new Point(x, y);
-            n.Size = new Size(w, 23);
-            return n;
-        }
-
-        // ---------------- 动态部件 ----------------
-        private void SyncFormatKeys()
-        {
-            if (_fmtKeys == null || _cmbFormat == null) { return; }
-            for (int i = 0; i < _fmtKeys.Length; i++)
-            {
-                _fmtKeys[i].Active = i == _cmbFormat.SelectedIndex;
-                _fmtKeys[i].Invalidate();
-            }
-        }
-
-        private void UpdateSourceDisplay()
-        {
-            if (_srcDisplay == null || _lblFileInfo == null) { return; }
-            string raw = _txtUrl == null ? "" : (_txtUrl.Text ?? "").Trim();
-            string name;
-            if (_session != null && !string.IsNullOrEmpty(_session.Title))
-            {
-                name = _session.Title;
-            }
-            else if (raw.Length > 0)
-            {
-                name = raw;
-                try { string fn = Path.GetFileName(raw); if (!string.IsNullOrEmpty(fn)) { name = fn; } }
-                catch (Exception) { }
-            }
-            else { name = "NO SOURCE"; }
-            _lblFileInfo.Text = name;
-            _lblMeta.Text = _session != null
-                ? Fmt.Clock(_session.Duration) + "  " + (_session.FormatNote == null ? "" : _session.FormatNote)
-                : "粘贴网址或选择/拖入文件";
-            _srcDisplay.RightTop = _session != null ? "48 KHZ · 24-BIT" : "STANDBY";
-            _srcDisplay.LampOn = _session != null;
-            _srcDisplay.Invalidate();
-        }
-
-        /// <summary>VU 表/指示灯/SCRUB 由真实播放位置与包络驱动。</summary>
-        private void UpdateVu()
-        {
-            if (_vuL == null || _vuR == null) { return; }
-            double level = 0;
-            float[] pk = _wave.Peaks;
-            if (pk != null && pk.Length > 0 && _wave.Duration > 0)
-            {
-                int i = (int)Math.Round(_wave.Position / _wave.Duration * (pk.Length - 1));
-                if (i < 0) { i = 0; }
-                if (i >= pk.Length) { i = pk.Length - 1; }
-                level = pk[i];
-                if (level < 0) { level = 0; }
-                if (level > 1) { level = 1; }
-                level = Math.Sqrt(level);   // 抬升小信号，指针更可见（保持单调）
-            }
-            _vuL.SetTarget(level);
-            _vuR.SetTarget(level * 0.85);
-            _vuL.Advance();
-            _vuR.Advance();
-            _lampPhones.On = _player.IsOpen && !_muted;
-            _lampPower.On = _toolsReady || _session != null;
-            _lampSignal.On = _player.IsPlaying || _busy;
-            if (_knobScrub != null && _wave.Duration > 0)
-            {
-                _knobScrub.SetValueSilent(_wave.Position / _wave.Duration);
-            }
-        }
-
-        // ---------------- 机壳背景 ----------------
-        private Bitmap BakeBackground(Size size)
-        {
-            int w = Math.Max(1, size.Width), h = Math.Max(1, size.Height);
-            Bitmap bmp = new Bitmap(w, h);
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                Rectangle rc = new Rectangle(0, 0, w, h);
-                using (LinearGradientBrush b = new LinearGradientBrush(rc, Kx9.CaseLight, Kx9.CaseDark, 65f))
-                {
-                    g.FillRectangle(b, rc);
-                }
-                // 漆面颗粒与划痕（固定种子，同一尺寸结果一致）
-                Random rnd = new Random(4242);
-                for (int i = 0; i < 900; i++)
-                {
-                    int x = rnd.Next(w), y = rnd.Next(h);
-                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(rnd.Next(4, 16), 20, 24, 16)))
-                    {
-                        g.FillRectangle(sb, x, y, rnd.Next(1, 6), 1);
-                    }
-                }
-                for (int i = 0; i < 26; i++)
-                {
-                    int x = rnd.Next(w), y = rnd.Next(h);
-                    int len = rnd.Next(10, 80);
-                    using (Pen sp = new Pen(Color.FromArgb(rnd.Next(8, 22), 224, 226, 198), 1f))
-                    {
-                        g.DrawLine(sp, x, y, Math.Min(w, x + len), y + rnd.Next(-1, 2));
-                    }
-                }
-                using (Pen hl = new Pen(Color.FromArgb(70, 220, 224, 196)))
-                {
-                    g.DrawLine(hl, 2, 2, w - 3, 2);
-                }
-                using (Pen sh = new Pen(Color.FromArgb(90, 10, 12, 8)))
-                {
-                    g.DrawLine(sh, 2, h - 3, w - 3, h - 3);
-                }
-                // 机壳倒角 + 四角螺丝
-                using (Pen bev = new Pen(Color.FromArgb(90, 230, 232, 204)))
-                {
-                    g.DrawLine(bev, 3, 3, w - 4, 3);
-                    g.DrawLine(bev, 3, 3, 3, h - 4);
-                }
-                using (Pen bev2 = new Pen(Color.FromArgb(110, 14, 16, 10)))
-                {
-                    g.DrawLine(bev2, 3, h - 4, w - 4, h - 4);
-                    g.DrawLine(bev2, w - 4, 3, w - 4, h - 4);
-                }
-                Kx9.Screw(g, new Point(13, 13), 11);
-                Kx9.Screw(g, new Point(w - 14, 13), 11);
-                Kx9.Screw(g, new Point(13, h - 14), 11);
-                Kx9.Screw(g, new Point(w - 14, h - 14), 11);
-
-                // 左缘 DATA 布标
-                Rectangle data = new Rectangle(4, 150, 20, Math.Max(80, h - 420));
-                using (LinearGradientBrush db = new LinearGradientBrush(data,
-                           Color.FromArgb(116, 122, 86), Color.FromArgb(68, 74, 50), 90f))
-                {
-                    g.FillRectangle(db, data);
-                }
-                using (Pen dp = new Pen(Color.FromArgb(40, 30, 24)))
-                {
-                    g.DrawRectangle(dp, data);
-                }
-                Kx9.VerticalText(g, "D A T A", Kx9.Stencil9, Color.FromArgb(220, 216, 176), data);
-
-                // 顶栏
-                TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(30, 4),
-                    Color.FromArgb(232, 226, 196), TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, "FIELD CHART RECORDER · SIGNAL SECTION · TYPE R-9",
-                    Kx9.Stencil9, new Point(118, 12), Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
-                string serial = "SER. NO. 07-114   24 V DC · 4.2 KG";
-                Size ss = TextRenderer.MeasureText(g, serial, Kx9.Stencil8);
-                TextRenderer.DrawText(g, serial, Kx9.Stencil8, new Point(w - ss.Width - 150, 16),
-                    Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
-
-                // 底栏
-                TextRenderer.DrawText(g, "FIELD REPAIRABLE · SIGNAL SECTION 48 kHz / 24-bit",
-                    Kx9.Stencil8, new Point(30, h - 24), Color.FromArgb(180, 178, 146), TextFormatFlags.NoPrefix);
-                string warn = "WEATHERPROOF CASE · DO NOT EXPOSE TO SALT SPRAY";
-                Size ws = TextRenderer.MeasureText(g, warn, Kx9.Stencil8);
-                TextRenderer.DrawText(g, warn, Kx9.Stencil8, new Point(w - ws.Width - 24, h - 24),
-                    Color.FromArgb(180, 178, 146), TextFormatFlags.NoPrefix);
-            }
-            return bmp;
-        }
-
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            if (_bgCache == null || _bgSize != ClientSize)
-            {
-                if (_bgCache != null) { _bgCache.Dispose(); }
-                _bgCache = BakeBackground(ClientSize);
-                _bgSize = ClientSize;
-            }
-            e.Graphics.DrawImageUnscaled(_bgCache, 0, 0);
-        }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && _bgCache != null) { _bgCache.Dispose(); _bgCache = null; }
+            if (disposing)
+            {
+                if (_caseLayer != null) { _caseLayer.Dispose(); _caseLayer = null; }
+                if (_contentLayer != null) { _contentLayer.Dispose(); _contentLayer = null; }
+            }
             base.Dispose(disposing);
         }
     }

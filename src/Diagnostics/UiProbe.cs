@@ -108,7 +108,7 @@ namespace MediaAudioExtractor
 
             f.ProbeFill(url, outDir, quality);
             Stopwatch boot = Stopwatch.StartNew();
-            while (!f.ProbeDownloadButton.Enabled && boot.ElapsedMilliseconds < 60000)
+            while (!f.ProbeDownloadEnabled && boot.ElapsedMilliseconds < 60000)
             {
                 Application.DoEvents();
                 Thread.Sleep(50);
@@ -117,7 +117,7 @@ namespace MediaAudioExtractor
                           (boot.ElapsedMilliseconds / 1000.0).ToString("0.0") + " 秒）");
 
             Stopwatch sw = Stopwatch.StartNew();
-            f.ProbeDownloadButton.PerformClick();
+            f.ProbeClickDownload();
             // 载入过程中采样波形进度，验证「边解码边画」
             double firstFrac = -1, firstFracMs = -1, maxFrac = 0;
             bool midShot = false;
@@ -150,13 +150,13 @@ namespace MediaAudioExtractor
                           (f.ProbeWavPath != null && File.Exists(f.ProbeWavPath)));
             sb.AppendLine("  波形峰值点数: " + (f.ProbePeaks == null ? 0 : f.ProbePeaks.Length));
             sb.AppendLine("  默认选区: " + f.ProbeSelStart.ToString("0.0") + " ~ " + f.ProbeSelEnd.ToString("0.0"));
-            sb.AppendLine("  播放可用: " + f.ProbePlayButton.Enabled);
+            sb.AppendLine("  播放可用: " + f.ProbePlayEnabled);
 
             // ---------------- 阶段 2：播放 → 暂停 → 继续 / 暂停定位 ----------------
-            if (f.ProbePlayButton.Enabled && adur > 0.3)
+            if (f.ProbePlayEnabled && adur > 0.3)
             {
                 sb.AppendLine("【第 1b 步】播放 → 暂停 → 继续 / 暂停定位");
-                f.ProbePlayButton.PerformClick();
+                f.ProbeClickPlay();
                 Pump(700);
                 double posPlay = f.ProbePlayerPositionMs / 1000.0;
                 sb.AppendLine("  播放 0.7 秒后播放器/界面位置: " + posPlay.ToString("0.00") + " / " +
@@ -166,7 +166,7 @@ namespace MediaAudioExtractor
                 Check(sb, ref okExtra, posPlay > 0.35 && Math.Abs(f.ProbePosition - posPlay) < 0.2,
                       "播放推进且界面位置跟随");
 
-                f.ProbePlayButton.PerformClick();     // 暂停
+                f.ProbeClickPlay();     // 暂停
                 Pump(150);
                 double pauseMs = f.ProbePlayerPositionMs;
                 double pauseSec = pauseMs / 1000.0;
@@ -192,7 +192,7 @@ namespace MediaAudioExtractor
                       "暂停时 Seek 不自动恢复播放");
                 Check(sb, ref okExtra, Math.Abs(pauseSeekSec - seekTarget) < 0.08, "暂停时 Seek 更新位置");
 
-                f.ProbePlayButton.PerformClick();     // 继续
+                f.ProbeClickPlay();     // 继续
                 Pump(550);
                 double resumeSec = f.ProbePlayerPositionMs / 1000.0;
                 sb.AppendLine("  继续 0.55 秒后位置: " + resumeSec.ToString("0.00") +
@@ -202,7 +202,7 @@ namespace MediaAudioExtractor
                 Check(sb, ref okExtra, resumeSec > seekTarget + 0.2 && resumeSec < seekTarget + 2.2,
                       "继续后从 Seek 位置连续推进");
 
-                f.ProbeStopButton.PerformClick();
+                f.ProbeClickStop();
                 Pump(150);
                 Check(sb, ref okExtra, !f.ProbeIsPlaying && !f.ProbeIsPaused && f.ProbePlayText == "▶ 播放" &&
                                       f.ProbePosition <= 0.01, "停止按钮复位状态与位置");
@@ -417,12 +417,12 @@ namespace MediaAudioExtractor
             Pump(450);
             Check(sb, ref okExtra, f.ProbeIsPlaying && f.ProbePlayText == "⏸ 暂停" &&
                                   f.ProbePlayerPositionMs > spPause + 100, "空格：继续");
-            f.ProbeStopButton.PerformClick();
+            f.ProbeClickStop();
             Pump(150);
 
             // 播放中 Seek：保持播放并从新位置继续
             f.ProbeSeekTo(0);
-            f.ProbePlayButton.PerformClick();
+            f.ProbeClickPlay();
             Pump(350);
             double seekT = adur * 0.4;
             if (seekT > adur - 0.6) { seekT = adur * 0.25; }
@@ -436,7 +436,7 @@ namespace MediaAudioExtractor
                   "播放中 Seek 保持播放（" + f.ProbePlayerError + "）");
             Check(sb, ref okExtra, afterSeekPlay > seekT + 0.1 && afterSeekPlay < seekT + 2.2,
                   "播放中 Seek 从新位置继续推进");
-            f.ProbeStopButton.PerformClick();
+            f.ProbeClickStop();
             Pump(150);
 
             // 恢复导出用选区（快捷键/拖动测试改过选区）
@@ -494,9 +494,9 @@ namespace MediaAudioExtractor
 
             sb.AppendLine("【第 3 步】导出选区（m4a + 滤镜）");
             sw = Stopwatch.StartNew();
-            f.ProbeExportButton.PerformClick();
+            f.ProbeClickExport();
             bool disabledDuringExport = !f.ProbeFormatControlEnabled && !f.ProbeFadeEnabled &&
-                                        !f.ProbeLowCutControlEnabled && !f.ProbeExportButton.Enabled;
+                                        !f.ProbeLowCutControlEnabled && !f.ProbeExportEnabled;
             while (f.ProbeBusy && sw.ElapsedMilliseconds < 300000) { Application.DoEvents(); Thread.Sleep(40); }
             Pump(600);
             sb.AppendLine("  耗时: " + (sw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " 秒");
@@ -531,13 +531,13 @@ namespace MediaAudioExtractor
                 sb.AppendLine("  来源: " + second);
                 f.ProbeFill(second, outDir, quality);
                 Stopwatch sw2 = Stopwatch.StartNew();
-                f.ProbeDownloadButton.PerformClick();
+                f.ProbeClickDownload();
                 while (f.ProbeBusy && sw2.ElapsedMilliseconds < 300000) { Application.DoEvents(); Thread.Sleep(40); }
                 Pump(600);
                 sb.AppendLine("  耗时: " + (sw2.ElapsedMilliseconds / 1000.0).ToString("0.0") + " 秒");
                 sb.AppendLine("  状态: " + f.ProbeDownStatus);
                 sb.AppendLine("  音频总时长: " + f.ProbeDuration.ToString("0.00") + " 秒");
-                sb.AppendLine("  试听可用: " + f.ProbePlayButton.Enabled);
+                sb.AppendLine("  试听可用: " + f.ProbePlayEnabled);
                 ok2 = f.ProbeDuration > 0.05;
                 sb.AppendLine("  二次载入: " + (ok2 ? "通过" : "失败"));
             }
@@ -621,8 +621,8 @@ namespace MediaAudioExtractor
             Pump(1200);
             int panels = 0, keys = 0, displays = 0;
             CountKx(f, ref panels, ref keys, ref displays);
-            sb.AppendLine("自绘部件: KxPanel=" + panels + "  KxButton=" + keys + "  KxDisplay=" + displays);
-            if (panels < 3 || keys < 10 || displays < 2)
+            sb.AppendLine("界面部件: canvas=" + panels + "  输入控件=" + keys + "  波形=" + displays);
+            if (panels < 1 || keys < 8 || displays < 1)
             {
                 sb.AppendLine("  !! KX-9 部件数量不足");
                 ok = false;
@@ -680,9 +680,9 @@ namespace MediaAudioExtractor
 
         private static void CountKx(Control root, ref int panels, ref int keys, ref int displays)
         {
-            if (root is KxPanel) { panels++; }
-            if (root is KxButton) { keys++; }
-            if (root is KxDisplay) { displays++; }
+            if (root is KxCanvas) { panels++; }
+            if (root is TextBox || root is ComboBox || root is NumericUpDown || root is CheckBox) { keys++; }
+            if (root is WaveformView) { displays++; }
             foreach (Control c in root.Controls) { CountKx(c, ref panels, ref keys, ref displays); }
         }
 

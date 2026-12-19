@@ -17,73 +17,23 @@ namespace MediaAudioExtractor
 {
     internal sealed partial class MainForm : Form
     {
-        // 第 1 步
+        // 真实输入控件（画布的子控件；按键/旋钮/表/灯由画布自绘，见 MainForm.Kx9Ui.cs）
         private TextBox _txtUrl;
-        private Button _btnPaste;
-        private ComboBox _cmbQuality;
         private TextBox _txtOut;
-        private Button _btnBrowse;
-        private Button _btnDownload;
-        private Button _btnVideo;
-        private Button _btnCancel;
-        private FlatProgress _barDown;
-        private Label _lblDownStatus;
-
-        // 第 2 步
-        private WaveformView _wave;
-        private Button _btnPlay;
-        private Button _btnStop;
-        private Button _btnAudition;
-        private Button _btnMarkStart;
-        private Button _btnMarkEnd;
-        private Label _lblTime;
-        private NumericUpDown _numStart;
-        private NumericUpDown _numEnd;
-        private Label _lblSelLen;
-        private Button _btnSelectAll;
-
-        // 第 3 步
+        private TextBox _txtName;
+        private TextBox _txtLog;
+        private ComboBox _cmbQuality;
         private ComboBox _cmbFormat;
         private ComboBox _cmbBitrate;
-        private TextBox _txtName;
         private NumericUpDown _numFadeIn;
         private NumericUpDown _numFadeOut;
         private NumericUpDown _numGain;
-        private CheckBox _chkLowCut;
-        private CheckBox _chkLoudnorm;
+        private NumericUpDown _numStart;
+        private NumericUpDown _numEnd;
+        private CheckBox _chkLowCut;      // 状态载体：开关绘制在画布上
+        private CheckBox _chkLoudnorm;    // 状态载体：开关绘制在画布上
+        private WaveformView _wave;
         private int[] _bitrateChoices = new int[0];
-        private Button _btnExport;
-        private Label _lblExportStatus;
-
-        private TextBox _txtLog;
-
-        // KX-9 自绘部件与背景缓存
-        private KxDisplay _srcDisplay;
-        private Label _lblFileInfo;
-        private Label _lblMeta;
-        private KxDisplay _logDisplay;
-        private KxButton[] _fmtKeys = new KxButton[0];
-        private KxButton _btnRew;
-        private KxButton _btnFwd;
-        private KxButton _btnTabWave;
-        private KxButton _btnTabChart;
-        private KxButton _btnOpenDir;
-        private KxKnob _knobScrub;
-        private KxKnob _knobMonitor;
-        private KxKnob _knobTrim;
-        private KxButton _btnWinMin;
-        private KxButton _btnWinMax;
-        private KxButton _btnWinClose;
-        private bool _muted;
-        private readonly ToolTip _tips = new ToolTip();
-        private VuMeter _vuL;
-        private VuMeter _vuR;
-        private KxLamp _lampPhones;
-        private KxLamp _lampPower;
-        private KxLamp _lampSignal;
-        private Bitmap _bgCache;
-        private Size _bgSize;
-
         private readonly Extractor _engine = new Extractor();
         private readonly Player _player = new Player();
         private readonly System.Windows.Forms.Timer _ticker = new System.Windows.Forms.Timer();
@@ -160,7 +110,7 @@ namespace MediaAudioExtractor
             if (_shownOnce) { return; }
             _shownOnce = true;
             // 组件准备改在窗体显示后启动，避免构造函数阶段就占用线程池/触发早期回调
-            _lblDownStatus.Text = "正在准备内置组件（首次运行需解压约 100 MB）…";
+            SetDownStatus("正在准备内置组件（首次运行需解压约 100 MB）…");
             ThreadPool.QueueUserWorkItem(delegate { PrepareTools(); });
         }
 
@@ -173,7 +123,7 @@ namespace MediaAudioExtractor
                 Post(delegate
                 {
                     _toolsReady = true;
-                    _lblDownStatus.Text = "组件就绪";
+                    SetDownStatus("组件就绪");
                     AppendLog("内置组件已就绪：" + Tools.Dir);
                     RefreshUiState();
                 });
@@ -182,7 +132,7 @@ namespace MediaAudioExtractor
             {
                 Post(delegate
                 {
-                    _lblDownStatus.Text = "组件准备失败";
+                    SetDownStatus("组件准备失败");
                     AppendLog("组件准备失败：" + ex.Message);
                     RefreshUiState();
                     if (!Silent)
@@ -239,9 +189,9 @@ namespace MediaAudioExtractor
             _settingName = true;
             try { _txtName.Text = ""; } catch (Exception) { }
             _settingName = false;
-            _lblSelLen.Text = "选区时长：0.0 秒";
-            _lblExportStatus.Text = "尚未载入音频。";
-            _lblTime.Text = "00:00.0 / 00:00.0";
+            SetSelLenText("选区时长：0.0 秒");
+            SetExportStatus("尚未载入音频。");
+            SetTimeText("00:00.0 / 00:00.0");
             UpdateTransportUi();
             _wave.Invalidate();
         }
@@ -318,8 +268,8 @@ namespace MediaAudioExtractor
             try { cts.Cancel(); }
             catch (ObjectDisposedException) { return; }
             catch (Exception) { }
-            if (_jobKind == "export") { _lblExportStatus.Text = "正在取消 …"; }
-            else { _lblDownStatus.Text = "正在取消 …"; }
+            if (_jobKind == "export") { SetExportStatus("正在取消 …"); }
+            else { SetDownStatus("正在取消 …"); }
         }
 
         /// <summary>当前输入是否为本地文件。</summary>
@@ -338,24 +288,25 @@ namespace MediaAudioExtractor
             bool local = InputIsLocal();
 
             string want = local ? "① 载入文件" : "① 下载音频";
-            if (_btnDownload.Text != want) { _btnDownload.Text = want; }
+            _downloadLabel = want;
+
+            _downloadEnabled = idle && tools;
+            _videoEnabled = idle && tools && !local;
+            _cancelEnabled = !idle;
+            _playEnabled = play && idle;
+            _stopEnabled = play;
+            _auditionEnabled = play && idle;
+            _markStartEnabled = has && idle;
+            _markEndEnabled = has && idle;
+            _selectAllEnabled = has && idle;
+            _fmtKeysEnabled = has && idle;
+            _exportEnabled = has && idle;
 
             _txtUrl.Enabled = idle;
             _txtOut.Enabled = idle;
-            _btnPaste.Enabled = idle;
-            _btnBrowse.Enabled = idle;
             _cmbQuality.Enabled = idle && !local;
-            _btnDownload.Enabled = idle && tools;
-            _btnVideo.Enabled = idle && tools && !local;
-            _btnCancel.Enabled = !idle;
 
             _wave.Enabled = has;
-            _btnPlay.Enabled = play && idle;
-            _btnStop.Enabled = play;
-            _btnAudition.Enabled = play && idle;
-            _btnMarkStart.Enabled = has && idle;
-            _btnMarkEnd.Enabled = has && idle;
-            _btnSelectAll.Enabled = has && idle;
             _numStart.Enabled = has && idle;
             _numEnd.Enabled = has && idle;
 
@@ -369,26 +320,10 @@ namespace MediaAudioExtractor
             _numGain.Enabled = has && idle;
             _chkLowCut.Enabled = has && idle;
             _chkLoudnorm.Enabled = has && idle;
-            _btnExport.Enabled = has && idle;
-            if (_btnRew != null) { _btnRew.Enabled = has && idle; }
-            if (_btnFwd != null) { _btnFwd.Enabled = has && idle; }
-            if (_fmtKeys != null)
-            {
-                for (int i = 0; i < _fmtKeys.Length; i++) { _fmtKeys[i].Enabled = has && idle; }
-            }
             UpdateSourceDisplay();
+            if (_canvas != null) { _canvas.Invalidate(); }
         }
 
-        private void SetProgress(FlatProgress bar, int pct)
-        {
-            if (pct < 0)
-            {
-                bar.Marquee = true;
-                return;
-            }
-            bar.Marquee = false;
-            bar.Value = pct;
-        }
 
         private void SetBusy(bool busy)
         {
@@ -459,7 +394,7 @@ namespace MediaAudioExtractor
                 bool repeat = ((long)msg.LParam & 0x40000000L) != 0;
                 if (_downGesture.Press(_gestureClock.ElapsedMilliseconds, repeat))
                 {
-                    _btnVideo.Visible = true;
+                    _videoVisible = true;
                     AppendLog("已显示「下载视频」按钮（直接下载完整视频，不生成波形）。");
                     RefreshUiState();
                 }
@@ -672,20 +607,24 @@ namespace MediaAudioExtractor
         internal bool Silent;
         internal bool ProbeBusy { get { return _busy; } }
         internal string ProbeLog { get { return _txtLog.Text; } }
-        internal string ProbeDownStatus { get { return _lblDownStatus.Text; } }
-        internal string ProbeExportStatus { get { return _lblExportStatus.Text; } }
+        internal string ProbeDownStatus { get { return _downStatus; } }
+        internal string ProbeExportStatus { get { return _exportStatus; } }
         internal string ProbeOutFile { get { return _lastFile; } }
         internal double ProbeDuration { get { return _session == null ? 0 : _session.Duration; } }
         internal float[] ProbePeaks { get { return _wave.Peaks; } }
         internal double ProbeSelStart { get { return _wave.SelStart; } }
         internal double ProbeSelEnd { get { return _wave.SelEnd; } }
         internal double ProbePosition { get { return _wave.Position; } }
-        internal Button ProbeDownloadButton { get { return _btnDownload; } }
-        internal Button ProbeVideoButton { get { return _btnVideo; } }
-        internal Button ProbeExportButton { get { return _btnExport; } }
-        internal Button ProbePlayButton { get { return _btnPlay; } }
-        internal Button ProbeStopButton { get { return _btnStop; } }
-        internal Button ProbeAuditionButton { get { return _btnAudition; } }
+        internal bool ProbeDownloadEnabled { get { return _downloadEnabled; } }
+        internal void ProbeClickDownload() { OnDownload(null, EventArgs.Empty); }
+        internal bool ProbeVideoVisible { get { return _videoVisible; } }
+        internal bool ProbeVideoEnabled { get { return _videoEnabled; } }
+        internal bool ProbeExportEnabled { get { return _exportEnabled; } }
+        internal void ProbeClickExport() { OnExport(null, EventArgs.Empty); }
+        internal bool ProbePlayEnabled { get { return _playEnabled; } }
+        internal void ProbeClickPlay() { OnPlayPause(null, EventArgs.Empty); }
+        internal void ProbeClickStop() { OnStop(null, EventArgs.Empty); }
+        internal bool ProbeAuditionEnabled { get { return _auditionEnabled; } }
         internal NumericUpDown ProbeStartNum { get { return _numStart; } }
         internal NumericUpDown ProbeEndNum { get { return _numEnd; } }
         internal string ProbePlayerError { get { return _playerError; } }
@@ -737,14 +676,14 @@ namespace MediaAudioExtractor
         internal bool ProbeIsPaused { get { return _player.IsPaused; } }
         internal bool ProbeIsPlaying { get { return _player.IsPlaying; } }
         internal double ProbePlayerPositionMs { get { return _player.PositionMs; } }
-        internal string ProbePlayText { get { return _btnPlay.Text; } }
-        internal string ProbeSelLenText { get { return _lblSelLen.Text; } }
-        internal string ProbeTimeText { get { return _lblTime.Text; } }
-        internal string ProbeExportStatusText { get { return _lblExportStatus.Text; } }
+        internal string ProbePlayText { get { return _playLabel; } }
+        internal string ProbeSelLenText { get { return _selLenText; } }
+        internal string ProbeTimeText { get { return _timeText; } }
+        internal string ProbeExportStatusText { get { return _exportStatus; } }
         internal int ProbeSeekCommitCount { get { return _seekCommitCount; } }
         internal int ProbeWaveSeekRequestCount { get { return _wave.SeekRequestedCount; } }
         internal int ProbeWavePreviewCount { get { return _wave.PositionPreviewCount; } }
-        internal bool ProbeVideoButtonVisible { get { return _btnVideo.Visible; } }
+        internal bool ProbeVideoButtonVisible { get { return _videoVisible; } }
 
         internal void ProbeResetSeekCounters()
         {
@@ -808,7 +747,7 @@ namespace MediaAudioExtractor
         internal int ProbeBitrateKbps { get { return SelectedBitrateKbps(); } }
         internal bool ProbeBitrateEnabled { get { return _cmbBitrate.Enabled; } }
         internal int ProbeBitrateOptionCount { get { return _cmbBitrate.Items.Count; } }
-        internal string ProbeFormatStatusText { get { return _lblExportStatus.Text; } }
+        internal string ProbeFormatStatusText { get { return _exportStatus; } }
         internal double ProbeFadeInSec { get { return (double)_numFadeIn.Value; } }
         internal double ProbeFadeOutSec { get { return (double)_numFadeOut.Value; } }
         internal double ProbeGainDb { get { return (double)_numGain.Value; } }
