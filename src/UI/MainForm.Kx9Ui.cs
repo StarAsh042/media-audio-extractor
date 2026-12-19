@@ -270,15 +270,15 @@ namespace MediaAudioExtractor
             _chkLoudnorm.Size = new Size(110, 22);
             _chkLoudnorm.FlatStyle = FlatStyle.Flat;
 
-            Label lOrder = MakeCaption("滤镜顺序：低切 → 增益 → 响度 → 淡入 → 淡出", 12, 114, 230);
+            Label lOrder = MakeCaption("顺序：低切→增益→响度→淡入→淡出", 12, 116, 230);
             lOrder.Tag = "muted";
             lOrder.Font = Kx9.Ui8;
 
             _knobTrim = new KxKnob();
             _knobTrim.Caption = "TRIM";
             _knobTrim.Interactive = true;
-            _knobTrim.Location = new Point(250, 78);
-            _knobTrim.Size = new Size(58, 70);
+            _knobTrim.Location = new Point(250, 72);
+            _knobTrim.Size = new Size(58, 76);
             _knobTrim.Cursor = Cursors.Hand;
             _knobTrim.Value = 0.5;
             _knobTrim.ValueCommitted += delegate
@@ -598,18 +598,27 @@ namespace MediaAudioExtractor
         }
 
         // ---------------- 自适应布局 ----------------
-        /// <summary>当前 DPI 相对 96 的缩放（布局常量统一乘以它）。</summary>
+        /// <summary>
+        /// 当前界面相对 96 DPI / 默认字号的实际缩放。
+        /// 优先从已被 WinForms 自动缩放过的控件反推（可同时覆盖 DPI 缩放与系统「文字大小」
+        /// 设置），拿不到时退回 DPI。
+        /// </summary>
         private float UiScale()
         {
-            float s = 1f;
+            float s = 0f;
             try
             {
-                using (Graphics g = CreateGraphics())
-                {
-                    s = g.DpiX / 96f;
-                }
+                if (_btnWinClose != null && _btnWinClose.Height > 0) { s = _btnWinClose.Height / 22f; }
             }
             catch (Exception) { }
+            if (s <= 0)
+            {
+                try
+                {
+                    using (Graphics g = CreateGraphics()) { s = g.DpiX / 96f; }
+                }
+                catch (Exception) { }
+            }
             if (s <= 0 || s > 4) { s = 1f; }
             return s;
         }

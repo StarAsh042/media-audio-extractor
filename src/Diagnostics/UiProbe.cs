@@ -56,6 +56,20 @@ namespace MediaAudioExtractor
             Pump(500);
             Snapshot(f, "小窗口（滚动） " + f.ClientSize.Width + " x " + f.ClientSize.Height, report);
 
+            // 尺寸扫描：除最小/最大外，再多覆盖几档常见窗口尺寸
+            Size[] sweep = new Size[]
+            {
+                new Size(1240, 720), new Size(1300, 780), new Size(1400, 860),
+                new Size(1500, 950), new Size(1600, 1000)
+            };
+            for (int i = 0; i < sweep.Length; i++)
+            {
+                f.Size = sweep[i];
+                Pump(250);
+                Snapshot(f, "扫描 " + sweep[i].Width + " x " + sweep[i].Height +
+                            "（实际 " + f.ClientSize.Width + " x " + f.ClientSize.Height + "）", report);
+            }
+
             f.Close();
             Emit(report.ToString(), png);
             return _layoutBad == 0 ? 0 : 1;
