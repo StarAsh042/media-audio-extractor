@@ -1,17 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
@@ -41,6 +34,8 @@ namespace MediaAudioExtractor
         private const uint TIME_BYTES = 0x0004;
         private const uint WHDR_DONE = 0x00000001;
 
+        private enum PlayState { Stopped = 0, Playing = 1, Paused = 2 }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct WAVEFORMATEX
         {
@@ -67,14 +62,16 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
-        /// MMTIME 的真实布局是 wType + 4 字节 union = **8 字节**。
-        /// （早先多声明了 4 字节填充，靠 API 容忍超长结构才没出问题，这里改成真实布局。）
+        /// MMTIME 的真实布局是 wType(4) + 8 字节联合体 = **12 字节**
+        /// （smpte / midi 成员决定了联合体为 8 字节）。只声明 8 字节并传 sizeof=8 时，
+        /// waveOutGetPosition 返回 MMSYSERR_ERROR(1)，位置永远为 0。故补足尾部 4 字节。
         /// </summary>
         [StructLayout(LayoutKind.Sequential)]
         private struct MMTIME
         {
             public uint wType;
             public uint val;
+            public uint extra;
         }
 
         [DllImport("winmm.dll")] private static extern int waveOutOpen(out IntPtr hwo, uint dev, ref WAVEFORMATEX fmt, IntPtr callback, IntPtr inst, uint flags);
@@ -89,7 +86,9 @@ namespace MediaAudioExtractor
 
         private string _path;
         private double _lengthMs;
-        private double _startMs;          // 本次播放的起点（毫秒）
+        private double _startMs;          // 本次播放的起点 / 停止后的停留位置（毫秒）
+        private double _pausedPosMs;      // 暂停瞬间的位置
+        private double _pendingSeekMs = -1; // 暂停中 Seek 的目标位置
         private string _lastError = "";
         private IntPtr _hwo = IntPtr.Zero;
         private IntPtr[] _bufs;           // 每块的数据内存
@@ -102,8 +101,8 @@ namespace MediaAudioExtractor
 
         private volatile bool _stop;
         private volatile bool _eof;
-        private volatile bool _playing;
-        private volatile bool _paused;
+        private volatile bool _failed;
+        private volatile int _state;      // PlayState
         /// <summary>
         /// 每次 Start 自增。喂数线程启动时记下自己的代号，之后每次写缓冲前都核对一次；
         /// 一旦不相等就说明「这次播放已经被新的播放取代」，必须立刻退出，绝不能再去碰
@@ -115,14 +114,22 @@ namespace MediaAudioExtractor
         public bool IsOpen { get { return _path != null; } }
         public double LengthMs { get { return _lengthMs; } }
         public string LastError { get { return _lastError; } }
+        public bool IsPaused { get { return _path != null && (PlayState)_state == PlayState.Paused; } }
 
         public double PositionMs
         {
             get
             {
                 if (_path == null) { return 0; }
-                if (!_playing && !_paused) { return _startMs; }
-                double ms = _startMs + PlayedSamples(_hwo) * 1000.0 / Rate;
+                PlayState st = (PlayState)_state;
+                if (st == PlayState.Paused)
+                {
+                    return _pendingSeekMs >= 0 ? _pendingSeekMs : _pausedPosMs;
+                }
+                if (st == PlayState.Stopped) { return _startMs; }
+                double played = PlayedSamples(_hwo);
+                double ms = _startMs + played * 1000.0 / Rate;
+                if (_rangeEndMs > 0 && ms > _rangeEndMs) { ms = _rangeEndMs; }
                 if (_lengthMs > 0 && ms > _lengthMs) { ms = _lengthMs; }
                 return ms;
             }
@@ -132,7 +139,7 @@ namespace MediaAudioExtractor
         {
             get
             {
-                if (!_playing || _paused) { return false; }
+                if ((PlayState)_state != PlayState.Playing || _failed) { return false; }
                 if (_eof && PlayedSamples(_hwo) >= Interlocked.Read(ref _written)) { return false; }
                 return true;
             }
@@ -157,18 +164,78 @@ namespace MediaAudioExtractor
             _path = path;
             _lengthMs = dur * 1000.0;
             _startMs = 0;
+            _state = (int)PlayState.Stopped;
             return null;
         }
 
         public void PlayFrom(double ms) { Start(ms, -1); }
 
-        public void PlayRange(double fromMs, double toMs) { Start(fromMs, toMs); }
+        public void PlayRange(double fromMs, double toMs)
+        {
+            double a = Math.Max(0, fromMs);
+            double b = toMs;
+            if (_lengthMs > 0)
+            {
+                if (a > _lengthMs) { a = _lengthMs; }
+                if (b > _lengthMs) { b = _lengthMs; }
+            }
+            if (b <= a + 1) { b = a + 50; }
+            Start(a, b);
+        }
 
+        /// <summary>暂停：只暂停输出设备，不停止解码喂数线程。</summary>
         public void Pause()
         {
-            if (_hwo == IntPtr.Zero || !_playing || _paused) { return; }
-            try { waveOutPause(_hwo); } catch (Exception) { }
-            _paused = true;
+            if (_path == null || (PlayState)_state != PlayState.Playing) { return; }
+            if (_hwo == IntPtr.Zero) { return; }
+            double pos;
+            try
+            {
+                if (waveOutPause(_hwo) != 0)
+                {
+                    _lastError = "暂停音频设备失败。";
+                    return;
+                }
+                pos = _startMs + PlayedSamples(_hwo) * 1000.0 / Rate;
+            }
+            catch (Exception ex)
+            {
+                _lastError = "暂停音频设备失败：" + ex.Message;
+                return;
+            }
+            if (_rangeEndMs > 0 && pos > _rangeEndMs) { pos = _rangeEndMs; }
+            if (_lengthMs > 0 && pos > _lengthMs) { pos = _lengthMs; }
+            if (pos < 0) { pos = 0; }
+            _pausedPosMs = pos;
+            _pendingSeekMs = -1;
+            _state = (int)PlayState.Paused;
+            _lastError = "";
+        }
+
+        /// <summary>
+        /// 继续播放：正常情况下仅 waveOutRestart，不重启 ffmpeg、不重建设备；
+        /// 若暂停期间 Seek 过，则从新位置重新起播（旧缓冲已静音丢弃，不会泄漏声音）。
+        /// </summary>
+        public void Resume()
+        {
+            if (_path == null || (PlayState)_state != PlayState.Paused) { return; }
+            if (_pendingSeekMs >= 0)
+            {
+                double p = _pendingSeekMs;
+                _pendingSeekMs = -1;
+                Start(p, -1);
+                return;
+            }
+            int r = -1;
+            try { r = waveOutRestart(_hwo); } catch (Exception) { r = -1; }
+            if (r != 0)
+            {
+                // 设备句柄失效等异常：按暂停位置重新起播兜底
+                Start(_pausedPosMs, -1);
+                return;
+            }
+            _state = (int)PlayState.Playing;
+            _lastError = "";
         }
 
         public void Stop()
@@ -180,8 +247,24 @@ namespace MediaAudioExtractor
         public void Seek(double ms)
         {
             if (_path == null) { return; }
-            if (_playing || _paused) { Start(ms, -1); }
-            else { _startMs = Math.Max(0, ms); }
+            double t = Math.Max(0, ms);
+            if (_lengthMs > 0 && t > _lengthMs) { t = _lengthMs; }
+            PlayState st = (PlayState)_state;
+            if (st == PlayState.Paused)
+            {
+                // 暂停中只记录新位置，保持暂停；Resume 时才从该位置起播
+                _pendingSeekMs = t;
+                _lastError = "";
+                return;
+            }
+            if (st == PlayState.Playing)
+            {
+                // 播放中定位：以新位置重建解码与设备，保持播放
+                Start(t, -1);
+                return;
+            }
+            _startMs = t;
+            _lastError = "";
         }
 
         public void Close()
@@ -218,23 +301,26 @@ namespace MediaAudioExtractor
 
         /// <summary>
         /// 某块缓冲是否已播完、可以复用。
-        /// 主判据是 waveOutGetPosition 的推进；但该 API 在个别驱动上会恒返回 0，
-        /// 那样喂满 3 块（240ms）之后就会永久卡死，所以再补一条 WAVEHDR 的 WHDR_DONE 判据。
+        /// 主判据是 waveOutGetPosition 的推进（按该块**实际样本数**判断，末块常不足一整块）；
+        /// 该 API 在个别驱动上会恒返回 0，因此再用 WAVEHDR 的 WHDR_DONE 兜底。
         /// </summary>
-        private static bool BufferFree(IntPtr hwo, IntPtr hdr, long startSample)
+        private static bool BufferFree(IntPtr hwo, IntPtr hdr, long startSample, int samples)
         {
             if (startSample < 0) { return true; }                 // 从未用过
             WAVEHDR h = (WAVEHDR)Marshal.PtrToStructure(hdr, typeof(WAVEHDR));
             if ((h.dwFlags & WHDR_DONE) != 0) { return true; }    // 驱动已交回
-            return PlayedSamples(hwo) >= startSample + ChunkSamples;
+            int n = samples > 0 ? samples : ChunkSamples;
+            return PlayedSamples(hwo) >= startSample + n;
         }
 
         private void StopInternal()
         {
             _stop = true;
             _generation++;              // 让仍在运行的喂数线程立刻失效
-            _playing = false;
-            _paused = false;
+            _state = (int)PlayState.Stopped;
+            _pausedPosMs = 0;
+            _pendingSeekMs = -1;
+            _rangeEndMs = -1;
             StopRangeTimer();
 
             // 先杀 ffmpeg：它一停，阻塞在读取上的喂数线程就会立刻返回
@@ -274,8 +360,7 @@ namespace MediaAudioExtractor
             else
             {
                 // 喂数线程没能在超时内退出（例如驱动卡在 waveOutWrite 上）：
-                // 此时**绝不能**释放它仍可能访问的非托管缓冲，否则就是 use-after-free。
-                // 宁可弃置这一组缓冲（几百 KB，进程退出时由系统回收），也不能崩。
+                // 绝不能释放它仍可能访问的非托管缓冲，宁可弃置这一组缓冲。
                 _hwo = IntPtr.Zero;
                 _bufs = null;
                 _hdrs = null;
@@ -287,6 +372,7 @@ namespace MediaAudioExtractor
                 _proc = null;
             }
             _eof = false;
+            _failed = false;
             Interlocked.Exchange(ref _written, 0);
         }
 
@@ -316,8 +402,14 @@ namespace MediaAudioExtractor
             StopInternal();
             _stop = false;
             _eof = false;
+            _failed = false;
             Interlocked.Exchange(ref _written, 0);
-            _startMs = Math.Max(0, fromMs);
+            double start = Math.Max(0, fromMs);
+            if (_lengthMs > 0 && start > _lengthMs) { start = _lengthMs; }
+            _startMs = start;
+            _pausedPosMs = 0;
+            _pendingSeekMs = -1;
+            _rangeEndMs = -1;
             _lastError = "";
 
             WAVEFORMATEX fmt = new WAVEFORMATEX();
@@ -331,8 +423,8 @@ namespace MediaAudioExtractor
             IntPtr hwo;
             if (waveOutOpen(out hwo, WAVE_MAPPER, ref fmt, IntPtr.Zero, IntPtr.Zero, CALLBACK_NULL) != 0)
             {
-                // 以前这里静默返回，导致「点了播放却毫无反应」；现在把原因交给界面显示
                 _lastError = "无法打开音频输出设备（可能没有可用声卡，或被其它程序独占）。";
+                _state = (int)PlayState.Stopped;
                 return;
             }
             _hwo = hwo;
@@ -359,10 +451,12 @@ namespace MediaAudioExtractor
                 }
 
                 string args = "-hide_banner -loglevel error -nostdin -ss " +
-                              (_startMs / 1000.0).ToString("0.###", CultureInfo.InvariantCulture);
+                              (start / 1000.0).ToString("0.###", CultureInfo.InvariantCulture);
                 if (toMs > 0)
                 {
-                    args += " -t " + ((toMs - _startMs) / 1000.0).ToString("0.###", CultureInfo.InvariantCulture);
+                    double durSec = (toMs - start) / 1000.0;
+                    if (durSec < 0.05) { durSec = 0.05; }
+                    args += " -t " + durSec.ToString("0.###", CultureInfo.InvariantCulture);
                 }
                 args += " -i " + CmdLine.Quote(_path) + " -vn -ac 1 -ar " + Rate + " -f s16le pipe:1";
 
@@ -376,18 +470,41 @@ namespace MediaAudioExtractor
             catch (Exception ex)
             {
                 _lastError = "无法启动解码进程：" + ex.Message;
-                if (proc != null) { try { if (!proc.HasExited) { proc.Kill(); } } catch (Exception) { } }
+                if (proc != null)
+                {
+                    try { if (!proc.HasExited) { proc.Kill(); } } catch (Exception) { }
+                    try { proc.Dispose(); } catch (Exception) { }
+                }
                 StopInternal();
                 return;
             }
 
+            if (toMs > 0)
+            {
+                _rangeEndMs = Math.Max(start + 50, toMs);
+                StartRangeTimer();
+            }
+
+            StringBuilder errTail = new StringBuilder();
+            try
+            {
+                proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data == null) { return; }
+                    lock (errTail)
+                    {
+                        if (errTail.Length < 2000) { errTail.AppendLine(e.Data); }
+                    }
+                };
+                proc.BeginErrorReadLine();
+            }
+            catch (Exception) { }
+
             _proc = proc;
-            _playing = true;
-            _paused = false;
-            if (toMs > 0) { _rangeEndMs = Math.Max(fromMs + 50, toMs); StartRangeTimer(); }
+            _state = (int)PlayState.Playing;
 
             int gen = ++_generation;
-            Thread t = new Thread(delegate() { FeedLoop(gen, hwo, bufs, hdrs, proc); });
+            Thread t = new Thread(delegate() { FeedLoop(gen, hwo, bufs, hdrs, proc, errTail); });
             t.IsBackground = true;
             _feeder = t;
             t.Start();
@@ -395,13 +512,14 @@ namespace MediaAudioExtractor
 
         /// <summary>
         /// 喂数线程：从 ffmpeg 的 stdout 读 PCM，填进三块循环缓冲交给 waveOut。
-        /// 缓冲与设备句柄都由**本线程自己持有**（启动时捕获），不再从字段读，
-        /// 配合 generation 代号，避免与下一次播放争用同一组资源。
+        /// 缓冲与设备句柄都由本线程自己持有（启动时捕获），配合 generation 代号，
+        /// 避免与下一次播放争用同一组资源。
         /// </summary>
-        private void FeedLoop(int gen, IntPtr hwo, IntPtr[] bufs, IntPtr[] hdrs, Process proc)
+        private void FeedLoop(int gen, IntPtr hwo, IntPtr[] bufs, IntPtr[] hdrs, Process proc, StringBuilder errTail)
         {
             byte[] data = new byte[ChunkBytes];
             long[] bufStart = new long[ChunkCount];
+            int[] bufSamples = new int[ChunkCount];
             for (int i = 0; i < ChunkCount; i++) { bufStart[i] = -1; }
             int next = 0;
             int hdrSize = Marshal.SizeOf(typeof(WAVEHDR));
@@ -413,7 +531,7 @@ namespace MediaAudioExtractor
             while (!_stop && gen == _generation)
             {
                 int i = next;
-                if (!BufferFree(hwo, hdrs[i], bufStart[i]))
+                if (!BufferFree(hwo, hdrs[i], bufStart[i], bufSamples[i]))
                 {
                     Thread.Sleep(5);
                     continue;
@@ -437,17 +555,38 @@ namespace MediaAudioExtractor
                 h.dwFlags = h.dwFlags & ~WHDR_DONE;
                 Marshal.StructureToPtr(h, hdrs[i], false);
 
+                int samples = got / 2;
+                bufSamples[i] = samples;
                 bufStart[i] = Interlocked.Read(ref _written);
-                Interlocked.Add(ref _written, got / 2);
+                Interlocked.Add(ref _written, samples);
 
-                if (waveOutWrite(hwo, hdrs[i], hdrSize) != 0)
+                int wr = waveOutWrite(hwo, hdrs[i], hdrSize);
+                if (wr != 0)
                 {
-                    // 以前不检查返回值：写入失败时数据被丢，但 _written 仍自增，
-                    // 会让播放按钮一直卡在「暂停」。现在直接结束并留下原因。
                     _lastError = "写入音频设备失败（waveOutWrite）。";
+                    _failed = true;
                     break;
                 }
                 next = (i + 1) % ChunkCount;
+            }
+
+            if (gen == _generation && !_stop && !_failed)
+            {
+                int code = -1;
+                try
+                {
+                    if (proc.WaitForExit(1500)) { code = proc.ExitCode; }
+                }
+                catch (Exception) { }
+                if (code > 0 && gen == _generation && !_stop)
+                {
+                    string tail = "";
+                    lock (errTail) { tail = errTail.ToString().Trim(); }
+                    if (tail.Length > 500) { tail = tail.Substring(tail.Length - 500); }
+                    int nl = tail.IndexOf('\n');
+                    if (nl > 0) { tail = tail.Substring(0, nl).Trim(); }
+                    _lastError = "解码失败" + (tail.Length > 0 ? "：" + tail : "（ffmpeg 退出码 " + code + "）。");
+                }
             }
             _eof = true;
         }
@@ -468,13 +607,17 @@ namespace MediaAudioExtractor
             if (_rangeTimer != null) { _rangeTimer.Stop(); }
         }
 
-        /// <summary>MediaPlayer 没有「播到某处自动停」，用定时器实现「只播放选区」。</summary>
+        /// <summary>选区试听：播到选区终点自动停下，位置停在终点。</summary>
         private void OnRangeTick()
         {
-            if (!_playing || _rangeEndMs <= 0) { StopRangeTimer(); return; }
-            if (PositionMs >= _rangeEndMs)
+            if (_rangeEndMs <= 0) { StopRangeTimer(); return; }
+            if ((PlayState)_state != PlayState.Playing) { return; }
+            if (PositionMs >= _rangeEndMs - 1)
             {
+                double end = _rangeEndMs;
                 StopInternal();
+                _startMs = end;
+                _rangeEndMs = -1;
                 StopRangeTimer();
             }
         }

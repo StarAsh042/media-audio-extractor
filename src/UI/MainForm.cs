@@ -70,6 +70,9 @@ namespace MediaAudioExtractor
         private bool _closing;
         private readonly object _postLock = new object();
         private readonly Queue<Action> _postQueue = new Queue<Action>();
+        private readonly DownGesture _downGesture = new DownGesture();
+        private readonly Stopwatch _gestureClock = Stopwatch.StartNew();
+        private int _seekCommitCount;
 
         public MainForm()
         {
@@ -215,6 +218,7 @@ namespace MediaAudioExtractor
             _wave.SelectionChanged += OnWaveSelection;
             _wave.SeekRequested += OnWaveSeek;
             _wave.ViewChanged += OnWaveViewChanged;
+            _wave.PositionPreview += delegate(object s, EventArgs e) { UpdateTimeLabel(); };
 
             _btnPlay = MakeButton("▶ 播放", 20, 212, 92, 30, AnchorStyles.Top | AnchorStyles.Left);
             _btnPlay.Click += OnPlayPause;
@@ -339,8 +343,29 @@ namespace MediaAudioExtractor
             _txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
             Controls.AddRange(new Control[] { g1, g2, g3, _txtLog });
+            // 明确 Tab 顺序：容器按步骤，容器内按操作流
+            g1.TabIndex = 0;
+            g2.TabIndex = 1;
+            g3.TabIndex = 2;
+            _txtLog.TabIndex = 3;
+            _txtLog.TabStop = false;
+            SetTabOrder(g1, new Control[] { _txtUrl, _btnPaste, _cmbQuality, _txtOut, _btnBrowse,
+                                            _btnDownload, _btnVideo, _btnCancel });
+            SetTabOrder(g2, new Control[] { _wave, _btnPlay, _btnStop, _btnAudition,
+                                            btnZoomOut, btnZoomIn, btnFitAll,
+                                            _btnMarkStart, _btnMarkEnd, _numStart, _numEnd,
+                                            _btnSelectAll, btnFocus, btnZero });
+            SetTabOrder(g3, new Control[] { _cmbFormat, _txtName, _btnExport, btnOpenDir });
             ResumeLayout(false);
             PerformLayout();
+        }
+
+        private static void SetTabOrder(Control container, Control[] order)
+        {
+            for (int i = 0; i < order.Length; i++)
+            {
+                order[i].TabIndex = i;
+            }
         }
 
         private static GroupBox MakeGroup(string text, int x, int y, int w, int h)
@@ -619,25 +644,104 @@ namespace MediaAudioExtractor
             base.OnFormClosing(e);
         }
 
-        // ---------------- 隐藏功能：连按三次「↓」显示「下载视频」按钮 ----------------
-        private int _downStreak;
-
+        // ---------------- 隐藏功能：1.5 秒内连按三次「↓」显示「下载视频」按钮 ----------------
         // 用 ProcessCmdKey 而不是 KeyDown：焦点多半在网址输入框里，方向键会被输入框吃掉。
-        // 这里只记账、不吞键（一律交回 base），所以输入框里的光标移动不受影响。
+        // 这里只观察、不吞键（一律交回 base），所以输入框里的光标移动不受影响；
+        // 自动重复（msg.LParam bit30）不计入，任何其它键或超时由 DownGesture 重置。
+
+        /// <summary>当前获得键盘焦点的最内层控件（穿过 GroupBox / 容器）。</summary>
+        private Control FocusedLeaf()
+        {
+            Control c = ActiveControl;
+            while (c is ContainerControl)
+            {
+                Control inner = ((ContainerControl)c).ActiveControl;
+                if (inner == null) { break; }
+                c = inner;
+            }
+            return c;
+        }
+
+        private static bool IsTextEntryControl(Control c)
+        {
+            return c is TextBoxBase || c is UpDownBase || c is NumericUpDown ||
+                   c is ComboBox || c is MaskedTextBox;
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == Keys.Down)
+            Keys key = keyData & Keys.KeyCode;
+            Keys mods = keyData & Keys.Modifiers;
+
+            // 隐藏手势只观察普通 ↓，不吞键
+            if (key == Keys.Down && mods == Keys.None)
             {
-                _downStreak++;
-                if (_downStreak >= 3 && !_btnVideo.Visible)
+                bool repeat = ((long)msg.LParam & 0x40000000L) != 0;
+                if (_downGesture.Press(_gestureClock.ElapsedMilliseconds, repeat))
                 {
                     _btnVideo.Visible = true;
                     AppendLog("已显示「下载视频」按钮（直接下载完整视频，不生成波形）。");
+                    RefreshUiState();
                 }
+                return base.ProcessCmdKey(ref msg, keyData);
             }
-            else
+            _downGesture.OtherKey();
+
+            if (_busy || _closing) { return base.ProcessCmdKey(ref msg, keyData); }
+            Control focused = FocusedLeaf();
+            if (IsTextEntryControl(focused)) { return base.ProcessCmdKey(ref msg, keyData); }
+
+            bool ctrl = (mods & Keys.Control) != 0;
+            bool alt = (mods & Keys.Alt) != 0;
+            bool shift = (mods & Keys.Shift) != 0;
+            if (alt) { return base.ProcessCmdKey(ref msg, keyData); }
+
+            // 空格：播放 / 暂停 / 继续（焦点在按钮上时让给按钮触发点击）
+            if (key == Keys.Space && mods == Keys.None)
             {
-                _downStreak = 0;
+                if (!(focused is ButtonBase) && _player.IsOpen)
+                {
+                    OnPlayPause(null, EventArgs.Empty);
+                    return true;
+                }
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+
+            if (!_wave.HasAudio) { return base.ProcessCmdKey(ref msg, keyData); }
+
+            // ← / → 移动播放头：1 秒；Shift ±5 秒；Ctrl ±0.1 秒
+            if (key == Keys.Left || key == Keys.Right)
+            {
+                double step = 1.0;
+                if (ctrl) { step = 0.1; }
+                else if (shift) { step = 5.0; }
+                double target = _wave.Position + (key == Keys.Right ? step : -step);
+                SeekTo(target);
+                return true;
+            }
+            if (key == Keys.Home && mods == Keys.None) { SeekTo(0); return true; }
+            if (key == Keys.End && mods == Keys.None) { SeekTo(_wave.Duration); return true; }
+            if (key == Keys.I && mods == Keys.None) { MarkStartAtPosition(); return true; }
+            if (key == Keys.O && mods == Keys.None) { MarkEndAtPosition(); return true; }
+            if ((key == Keys.Oemplus || key == Keys.Add) && !ctrl)
+            {
+                OnZoomIn(null, EventArgs.Empty);
+                return true;
+            }
+            if ((key == Keys.OemMinus || key == Keys.Subtract) && !ctrl)
+            {
+                OnZoomOut(null, EventArgs.Empty);
+                return true;
+            }
+            if ((key == Keys.D0 || key == Keys.NumPad0) && !ctrl)
+            {
+                OnFitAll(null, EventArgs.Empty);
+                return true;
+            }
+            if (key == Keys.F && mods == Keys.None)
+            {
+                OnFitSelection(null, EventArgs.Empty);
+                return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -779,6 +883,7 @@ namespace MediaAudioExtractor
         internal Button ProbeVideoButton { get { return _btnVideo; } }
         internal Button ProbeExportButton { get { return _btnExport; } }
         internal Button ProbePlayButton { get { return _btnPlay; } }
+        internal Button ProbeStopButton { get { return _btnStop; } }
         internal Button ProbeAuditionButton { get { return _btnAudition; } }
         internal NumericUpDown ProbeStartNum { get { return _numStart; } }
         internal NumericUpDown ProbeEndNum { get { return _numEnd; } }
@@ -825,6 +930,76 @@ namespace MediaAudioExtractor
             _wave.SelEnd = b;
             _wave.Invalidate();
             OnWaveSelection(null, EventArgs.Empty);
+        }
+
+        // ---------------- 阶段 2 自检接口 ----------------
+        internal bool ProbeIsPaused { get { return _player.IsPaused; } }
+        internal bool ProbeIsPlaying { get { return _player.IsPlaying; } }
+        internal double ProbePlayerPositionMs { get { return _player.PositionMs; } }
+        internal string ProbePlayText { get { return _btnPlay.Text; } }
+        internal string ProbeSelLenText { get { return _lblSelLen.Text; } }
+        internal string ProbeTimeText { get { return _lblTime.Text; } }
+        internal string ProbeExportStatusText { get { return _lblExportStatus.Text; } }
+        internal int ProbeSeekCommitCount { get { return _seekCommitCount; } }
+        internal int ProbeWaveSeekRequestCount { get { return _wave.SeekRequestedCount; } }
+        internal int ProbeWavePreviewCount { get { return _wave.PositionPreviewCount; } }
+        internal bool ProbeVideoButtonVisible { get { return _btnVideo.Visible; } }
+
+        internal void ProbeResetSeekCounters()
+        {
+            _seekCommitCount = 0;
+            _wave.ResetSeekCounter();
+            _wave.ResetPreviewCounter();
+        }
+
+        /// <summary>模拟在刻度尺上拖动播放头（每步只预览，松开才 Seek）。</summary>
+        internal void ProbeScrubDrag(int steps, double fromSec, double toSec)
+        {
+            _wave.SimulateScrubDrag(steps, fromSec, toSec);
+        }
+
+        /// <summary>模拟在波形空白处拖动框选新选区。</summary>
+        internal void ProbeWaveLeftDrag(int steps, double fromSec, double toSec)
+        {
+            if (_wave.Duration <= 0) { return; }
+            double span = _wave.ViewEnd - _wave.ViewStart;
+            if (span <= 0) { return; }
+            int w = Math.Max(10, _wave.ClientSize.Width - 20);
+            int x0 = 10 + (int)Math.Round((fromSec - _wave.ViewStart) / span * w);
+            int x1 = 10 + (int)Math.Round((toSec - _wave.ViewStart) / span * w);
+            _wave.SimulateLeftDrag(steps, x0, x1, 60);
+        }
+
+        /// <summary>模拟在波形空白处单击定位播放头。</summary>
+        internal void ProbeWaveClick(double sec)
+        {
+            if (_wave.Duration <= 0) { return; }
+            double span = _wave.ViewEnd - _wave.ViewStart;
+            if (span <= 0) { return; }
+            int w = Math.Max(10, _wave.ClientSize.Width - 20);
+            int x = 10 + (int)Math.Round((sec - _wave.ViewStart) / span * w);
+            _wave.SimulateClick(x, 60);
+        }
+
+        internal void ProbeSeekTo(double sec) { SeekTo(sec); }
+
+        /// <summary>模拟一次按键（走真实 ProcessCmdKey 路径，LParam 重复位为 0）。</summary>
+        internal bool ProbeKey(Keys keyData)
+        {
+            Message msg = Message.Create(Handle, 0x0100, (IntPtr)(int)keyData, IntPtr.Zero);
+            return ProcessCmdKey(ref msg, keyData);
+        }
+
+        internal bool ProbeFocusUrl()
+        {
+            _txtUrl.Focus();
+            return _txtUrl.Focused;
+        }
+
+        internal bool ProbeFocusWave()
+        {
+            _wave.Focus();
+            return _wave.Focused;
         }
     }
 }

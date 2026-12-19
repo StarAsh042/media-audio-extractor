@@ -16,7 +16,7 @@ using Microsoft.Win32;
 namespace MediaAudioExtractor
 {
     // ------------------------------------------------------------------
-    //  波形控件：显示波形 + 选区操作杆 + 播放头，可拖动
+    //  波形控件：显示波形 + 选区操作杆 + 播放头，可拖动/框选/刻度尺拖动定位
     // ------------------------------------------------------------------
     internal sealed class WaveformView : Control
     {
@@ -36,10 +36,14 @@ namespace MediaAudioExtractor
         public event EventHandler SelectionChanged;
         public event EventHandler SeekRequested;
         public event EventHandler ViewChanged;
+        /// <summary>播放头位置预览变化（拖动/刻度尺拖动过程中，未提交 Seek）。</summary>
+        public event EventHandler PositionPreview;
 
-        private enum Drag { None, Start, End, Body, Playhead }
+        private enum Drag { None, PendingClick, NewSelection, Start, End, Body, Scrub }
         private Drag _drag = Drag.None;
         private double _dragOffset;
+        private int _downX;
+        private double _downT;
         private bool _panning;
         private int _panX;
         private double _panA, _panB;
@@ -48,6 +52,7 @@ namespace MediaAudioExtractor
         private const int Pad = 10;
         private const int RulerH = 20;
         private const int Grab = 7;
+        private const int DragThreshold = 4;   // 超过 4px 才算拖动框选，否则按单击处理
         private Theme _theme = Theme.LightTheme();
 
         public WaveformView()
@@ -57,6 +62,7 @@ namespace MediaAudioExtractor
                      ControlStyles.Selectable, true);
             BackColor = _theme.WaveBack;
             Cursor = Cursors.Hand;
+            TabStop = true;
         }
 
         public void ApplyTheme(Theme t)
@@ -115,7 +121,7 @@ namespace MediaAudioExtractor
 
         public void FitAll() { if (Duration > 0) { SetView(0, Duration); } }
 
-        /// <summary>是否正处于交互中（右键平移，或拖动操作杆）。</summary>
+        /// <summary>是否正处于交互中（右键平移，或拖动操作杆/选区/播放头）。</summary>
         public bool IsInteracting { get { return _panning || _drag != Drag.None; } }
 
         /// <summary>自检用：模拟一次「右键拖动」平移，走与真实拖动相同的分支。</summary>
@@ -125,6 +131,51 @@ namespace MediaAudioExtractor
             _panning = true;
             try { SetView(ViewStart + dt, ViewEnd + dt); }
             finally { _panning = saved; }
+        }
+
+        /// <summary>自检用：SeekRequested 触发次数（一次鼠标手势 ≤1 次）。</summary>
+        internal int SeekRequestedCount { get; private set; }
+        internal int PositionPreviewCount { get; private set; }
+        internal void ResetSeekCounter() { SeekRequestedCount = 0; }
+        internal void ResetPreviewCounter() { PositionPreviewCount = 0; }
+
+        /// <summary>自检用：模拟在刻度尺上按下并拖动 60 步后松开（拖动中只预览位置，松开才 Seek 一次）。</summary>
+        internal void SimulateScrubDrag(int steps, double fromSec, double toSec)
+        {
+            if (!HasAudio || Duration <= 0 || steps < 1) { return; }
+            int h = ClientSize.Height;
+            if (h <= 0) { return; }
+            int y = h - 2;
+            int x0 = XAt(fromSec);
+            int x1 = XAt(toSec);
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x0, y, 0));
+            for (int i = 1; i <= steps; i++)
+            {
+                int x = x0 + (int)Math.Round((x1 - x0) * (i / (double)steps));
+                OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, x, y, 0));
+            }
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x1, y, 0));
+        }
+
+        /// <summary>自检用：模拟在波形区按住左键从 x0 拖到 x1（超过阈值后成为框选，不触发 Seek）。</summary>
+        internal void SimulateLeftDrag(int steps, int x0, int x1, int y)
+        {
+            if (!HasAudio || Duration <= 0 || steps < 1) { return; }
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x0, y, 0));
+            for (int i = 1; i <= steps; i++)
+            {
+                int x = x0 + (int)Math.Round((x1 - x0) * (i / (double)steps));
+                OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, x, y, 0));
+            }
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x1, y, 0));
+        }
+
+        /// <summary>自检用：模拟一次左键单击（空区定位播放头）。</summary>
+        internal void SimulateClick(int x, int y)
+        {
+            if (!HasAudio || Duration <= 0) { return; }
+            OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, x, y, 0));
         }
 
         public void FitSelection()
@@ -157,6 +208,8 @@ namespace MediaAudioExtractor
             return Pad + (int)Math.Round((t - ViewStart) / Span * w);
         }
 
+        private int PlotBottom { get { return ClientSize.Height - RulerH - 4; } }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
@@ -171,6 +224,18 @@ namespace MediaAudioExtractor
                 Cursor = Cursors.SizeAll;
                 return;
             }
+            if (e.Button != MouseButtons.Left) { return; }
+
+            // 刻度尺区域：拖动播放头（过程只预览位置，松开才提交 Seek）
+            if (e.Y > PlotBottom)
+            {
+                _drag = Drag.Scrub;
+                _downX = e.X;
+                Cursor = Cursors.IBeam;
+                SetScrubPosition(TimeAt(e.X));
+                return;
+            }
+
             int xs = XAt(SelStart), xe = XAt(SelEnd);
             if (Math.Abs(e.X - xs) <= Grab)
             {
@@ -187,9 +252,50 @@ namespace MediaAudioExtractor
             }
             else
             {
-                _drag = Drag.Playhead;
-                Position = TimeAt(e.X);
-                RaiseSeek();
+                // 空白处：按下先记为待定，松开不动 = 单击定位；移动超过阈值 = 框选新选区
+                _drag = Drag.PendingClick;
+                _downX = e.X;
+                _downT = TimeAt(e.X);
+            }
+        }
+
+        private void SetScrubPosition(double t)
+        {
+            if (t < 0) { t = 0; }
+            if (t > Duration) { t = Duration; }
+            Position = t;
+            RaisePositionPreview();
+            Invalidate();
+        }
+
+        private void SetNewSelection(double t)
+        {
+            if (t < 0) { t = 0; }
+            if (t > Duration) { t = Duration; }
+            double a = Math.Min(_downT, t);
+            double b = Math.Max(_downT, t);
+            SelStart = a;
+            SelEnd = b;
+            RaiseSelection();
+            Invalidate();
+        }
+
+        private void FinalizeNewSelection()
+        {
+            double min = Limits.MinClipSeconds;
+            if (SelEnd - SelStart < min)
+            {
+                if (Duration >= min)
+                {
+                    if (SelStart + min <= Duration) { SelEnd = SelStart + min; }
+                    else { SelEnd = Duration; SelStart = Math.Max(0, Duration - min); }
+                }
+                else
+                {
+                    SelStart = 0;
+                    SelEnd = Duration;
+                }
+                RaiseSelection();
                 Invalidate();
             }
         }
@@ -218,6 +324,26 @@ namespace MediaAudioExtractor
             if (_drag != Drag.None)
             {
                 double t = TimeAt(e.X);
+                if (_drag == Drag.Scrub)
+                {
+                    SetScrubPosition(t);
+                    return;
+                }
+                if (_drag == Drag.PendingClick)
+                {
+                    if (Math.Abs(e.X - _downX) > DragThreshold)
+                    {
+                        _drag = Drag.NewSelection;
+                        Cursor = Cursors.IBeam;
+                        SetNewSelection(t);
+                    }
+                    return;
+                }
+                if (_drag == Drag.NewSelection)
+                {
+                    SetNewSelection(t);
+                    return;
+                }
                 if (_drag == Drag.Start)
                 {
                     SelStart = Math.Min(t, SelEnd - Limits.MinClipSeconds);
@@ -237,16 +363,16 @@ namespace MediaAudioExtractor
                     SelStart = ns;
                     SelEnd = ns + len;
                 }
-                else
-                {
-                    Position = t;
-                    RaiseSeek();
-                }
                 RaiseSelection();
                 Invalidate();
                 return;
             }
 
+            if (e.Y > PlotBottom)
+            {
+                Cursor = Cursors.IBeam;
+                return;
+            }
             int xs2 = XAt(SelStart), xe2 = XAt(SelEnd);
             if (Math.Abs(e.X - xs2) <= Grab || Math.Abs(e.X - xe2) <= Grab) { Cursor = Cursors.SizeWE; }
             else if (e.X > xs2 && e.X < xe2) { Cursor = Cursors.SizeAll; }
@@ -257,9 +383,26 @@ namespace MediaAudioExtractor
         {
             base.OnMouseUp(e);
             bool restore = _viewChangedDuringDrag;
+            Drag d = _drag;
             _drag = Drag.None;
             _panning = false;
             _viewChangedDuringDrag = false;
+
+            if (d == Drag.PendingClick && e.Button == MouseButtons.Left)
+            {
+                SetScrubPosition(_downT);
+                RaiseSeek();
+            }
+            else if (d == Drag.Scrub && e.Button == MouseButtons.Left)
+            {
+                SetScrubPosition(TimeAt(e.X));
+                RaiseSeek();
+            }
+            else if (d == Drag.NewSelection && e.Button == MouseButtons.Left)
+            {
+                FinalizeNewSelection();
+            }
+
             if (restore)
             {
                 // 交互结束：按最终视图补一次包络重算（拖动过程中刻意跳过了，以保证手感）
@@ -269,7 +412,18 @@ namespace MediaAudioExtractor
         }
 
         private void RaiseSelection() { EventHandler h = SelectionChanged; if (h != null) { h(this, EventArgs.Empty); } }
-        private void RaiseSeek() { EventHandler h = SeekRequested; if (h != null) { h(this, EventArgs.Empty); } }
+        private void RaiseSeek()
+        {
+            SeekRequestedCount++;
+            EventHandler h = SeekRequested;
+            if (h != null) { h(this, EventArgs.Empty); }
+        }
+        private void RaisePositionPreview()
+        {
+            PositionPreviewCount++;
+            EventHandler h = PositionPreview;
+            if (h != null) { h(this, EventArgs.Empty); }
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -373,23 +527,35 @@ namespace MediaAudioExtractor
                 }
             }
 
+            // 刻度尺：步长含 0.1/0.2/0.5 秒；<1 秒按 0.1 秒精度显示；按文字宽度跳过重叠标签
             using (Pen tick = new Pen(_theme.Ruler))
             using (SolidBrush tl = new SolidBrush(_theme.RulerText))
             {
                 double step = NiceStep(Span, w);
-                double first = Math.Ceiling(ViewStart / step) * step;
-                for (double t = first; t <= ViewEnd + 0.0001; t += step)
+                double first = Math.Ceiling(ViewStart / step - 1e-9) * step;
+                float lastRight = float.NegativeInfinity;
+                for (double t = first; t <= ViewEnd + step * 1e-6; t += step)
                 {
-                    int x = XAt(t);
+                    if (t < -1e-9) { continue; }
+                    double tv = t < 0 ? 0 : t;
+                    int x = XAt(tv);
                     g.DrawLine(tick, x, plotBottom + 1, x, plotBottom + 5);
-                    string s = Fmt.Len(t);
+                    string s = TickLabel(tv, step);
                     SizeF sz = g.MeasureString(s, Font);
                     float tx = x - sz.Width / 2;
                     if (tx < 0) { tx = 0; }
-                    if (tx + sz.Width > rc.Width) { tx = rc.Width - sz.Width; }
+                    if (tx + sz.Width > rc.Width) { tx = Math.Max(0, rc.Width - sz.Width); }
+                    if (tx < lastRight + 4) { continue; }
                     g.DrawString(s, Font, tl, tx, plotBottom + 6);
+                    lastRight = tx + sz.Width;
                 }
             }
+        }
+
+        internal static string TickLabel(double t, double step)
+        {
+            if (step < 1.0) { return Fmt.Clock(t); }
+            return Fmt.Len(t);
         }
 
         private void DrawHandle(Graphics g, int x, int top, int bottom, bool isStart)
@@ -404,9 +570,9 @@ namespace MediaAudioExtractor
             }
         }
 
-        private static double NiceStep(double duration, int width)
+        internal static double NiceStep(double duration, int width)
         {
-            double[] steps = { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
+            double[] steps = { 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
             double target = duration / Math.Max(2.0, width / 90.0);
             for (int i = 0; i < steps.Length; i++)
             {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace MediaAudioExtractor
 {
@@ -216,6 +217,81 @@ namespace MediaAudioExtractor
                 }
             });
 
+            // ---------------- 纯逻辑：连按三次 ↓ 手势时间窗口 ----------------
+            RunCase(report, "DownGesture 窗口/重复键/打断", delegate
+            {
+                DownGesture g = new DownGesture();
+                True(!g.Press(0, false), "第 1 次不触发");
+                True(!g.Press(500, false), "第 2 次不触发");
+                True(g.Press(1500, false), "1.5 秒窗口内第 3 次触发");
+                True(g.Revealed, "解锁状态");
+                True(!g.Press(1600, false), "解锁后只返回一次");
+
+                DownGesture rep = new DownGesture();
+                True(!rep.Press(0, false), "按住首击计数");
+                True(!rep.Press(100, true), "自动重复不计入");
+                True(!rep.Press(200, true), "自动重复不推进计时");
+                True(rep.Count == 1, "重复键后计数仍为 1: " + rep.Count);
+                // 自动重复之后（超过窗口）重新按：应与上次有效按键间隔 1600 > 1500 被重置
+                True(!rep.Press(1600, false), "超时重置不触发");
+                True(rep.Count == 1, "超时后重新从 1 计: " + rep.Count);
+
+                DownGesture brk = new DownGesture();
+                True(!brk.Press(0, false), "1");
+                True(!brk.Press(300, false), "2");
+                brk.OtherKey();
+                True(brk.Count == 0, "其他键打断清零");
+                True(!brk.Press(400, false), "打断后重新 1");
+                True(!brk.Press(600, false), "重新 2");
+                True(brk.Press(800, false), "重新第 3 次触发");
+
+                DownGesture outWin = new DownGesture();
+                True(!outWin.Press(0, false), "a");
+                True(!outWin.Press(1000, false), "b");
+                True(!outWin.Press(2501, false), "b 到 c 超过 1500ms 重置，不触发");
+                True(outWin.Count == 1, "超窗口后计数为 1: " + outWin.Count);
+            });
+
+            // ---------------- 纯逻辑：0.1 秒统一取整 / 数值框边界 ----------------
+            RunCase(report, "Fmt.Tenths / SetNumValue 边界", delegate
+            {
+                Eq("1.5", Fmt.One(1.45), "1.45 四舍五入到一位小数");
+                Eq("1.4", Fmt.One(1.44), "1.44");
+                Eq("0.0", Fmt.One(double.NaN), "NaN");
+                Eq(1.5, Fmt.Tenths(1.45), "Tenths 1.45");
+                Eq(0.0, Fmt.Tenths(double.PositiveInfinity), "Infinity");
+
+                using (NumericUpDown nu = new NumericUpDown())
+                {
+                    nu.DecimalPlaces = 1;
+                    nu.Minimum = 0;
+                    nu.Maximum = 6.0m;
+                    MainForm.SetNumValue(nu, 6.04);
+                    Eq(6.0m, nu.Value, "接近上限 6.04 钳位到 6.0 不抛异常");
+                    MainForm.SetNumValue(nu, 99999);
+                    Eq(6.0m, nu.Value, "超大值钳位");
+                    MainForm.SetNumValue(nu, -5);
+                    Eq(0.0m, nu.Value, "负值钳位下限");
+                    MainForm.SetNumValue(nu, 1.45);
+                    Eq(1.5m, nu.Value, "1.45→1.5");
+                    MainForm.SetNumValue(nu, double.NaN);
+                    Eq(0.0m, nu.Value, "NaN 回退 0");
+                    MainForm.SetNumValue(nu, 1e30);
+                    Eq(6.0m, nu.Value, "1e30 不溢出");
+                }
+            });
+
+            // ---------------- 纯逻辑：刻度尺步长与标签 ----------------
+            RunCase(report, "WaveformView.NiceStep / TickLabel", delegate
+            {
+                Eq(0.1, WaveformView.NiceStep(0.8, 900), "亚秒档 0.1");
+                Eq(0.2, WaveformView.NiceStep(2.0, 900), "0.2 档");
+                Eq(0.5, WaveformView.NiceStep(4.0, 900), "0.5 档");
+                Eq(60.0, WaveformView.NiceStep(600, 900), "分钟档");
+                Eq("00:00.2", WaveformView.TickLabel(0.2, 0.1), "亚秒标签显示 0.1s 精度");
+                Eq("01:05", WaveformView.TickLabel(65, 10), "整秒标签");
+            });
+
             // ---------------- 纯逻辑：取消检查 ----------------
             RunCase(report, "CancellationToken 预取消", delegate
             {
@@ -301,6 +377,22 @@ namespace MediaAudioExtractor
         private static void Eq(string expect, string actual, string label)
         {
             if (!string.Equals(expect, actual, StringComparison.Ordinal))
+            {
+                throw new Exception(label + " 期望 [" + expect + "] 实际 [" + actual + "]");
+            }
+        }
+
+        private static void Eq(double expect, double actual, string label)
+        {
+            if (double.IsNaN(actual) || Math.Abs(expect - actual) > 1e-9)
+            {
+                throw new Exception(label + " 期望 [" + expect + "] 实际 [" + actual + "]");
+            }
+        }
+
+        private static void Eq(decimal expect, decimal actual, string label)
+        {
+            if (expect != actual)
             {
                 throw new Exception(label + " 期望 [" + expect + "] 实际 [" + actual + "]");
             }

@@ -29,12 +29,26 @@ namespace MediaAudioExtractor
             return v.ToString("0.###", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>统一取整到 0.1 秒（四舍五入，与 Fmt.Clock / 数值框 / 选区标签一致）。</summary>
+        public static double Tenths(double seconds)
+        {
+            if (double.IsNaN(seconds) || double.IsInfinity(seconds)) { return 0; }
+            return Math.Round(seconds, 1, MidpointRounding.AwayFromZero);
+        }
+
+        /// <summary>一位小数秒字符串（0.0 精度）。</summary>
+        public static string One(double seconds)
+        {
+            return Tenths(seconds).ToString("0.0", CultureInfo.InvariantCulture);
+        }
+
         public static string Clock(double seconds)
         {
             if (seconds < 0) { seconds = 0; }
             // 先整体取整到十分之一秒，再拆分分钟/秒/十分位。
             // 旧实现用 (int) 截断整数秒、再单独截断小数位，2.3 会显示成 00:02.2。
-            long tenths = (long)Math.Round(seconds * 10.0, MidpointRounding.AwayFromZero);
+            double rounded = Tenths(seconds);
+            long tenths = (long)Math.Round(rounded * 10.0, MidpointRounding.AwayFromZero);
             if (tenths < 0) { tenths = 0; }
             long total = tenths / 10;
             long m = total / 60;

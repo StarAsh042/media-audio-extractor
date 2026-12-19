@@ -24,17 +24,43 @@ namespace MediaAudioExtractor
             if (_player.IsPlaying)
             {
                 _player.Pause();
-            }
-            else
-            {
-                double pos = _wave.Position * 1000.0;
-                if (pos >= _player.LengthMs - 50) { pos = 0; }
-                _player.PlayFrom(pos);
-                // 打开音频设备失败时不再静默（例如没有声卡、设备被独占）
                 string err = _player.LastError;
-                if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
-                _ticker.Start();
+                if (!string.IsNullOrEmpty(err))
+                {
+                    _lblDownStatus.Text = "⚠ " + err;
+                }
+                else
+                {
+                    // 暂停瞬间把界面位置精确同步到播放器暂停位置
+                    SyncWaveToPlayerPosition();
+                    _ticker.Stop();
+                }
+                UpdateTransportUi();
+                return;
             }
+            if (_player.IsPaused)
+            {
+                _player.Resume();
+                string errResume = _player.LastError;
+                if (!string.IsNullOrEmpty(errResume))
+                {
+                    _lblDownStatus.Text = "⚠ " + errResume;
+                }
+                else if (_player.IsPlaying && !_ticker.Enabled)
+                {
+                    _ticker.Start();
+                }
+                UpdateTransportUi();
+                return;
+            }
+            double pos = _wave.Position * 1000.0;
+            if (pos >= _player.LengthMs - 50) { pos = 0; }
+            if (pos < 0) { pos = 0; }
+            _player.PlayFrom(pos);
+            // 打开音频设备失败时不再静默（例如没有声卡、设备被独占）
+            string err2 = _player.LastError;
+            if (!string.IsNullOrEmpty(err2)) { _lblDownStatus.Text = "⚠ " + err2; }
+            if (_player.IsPlaying) { _ticker.Start(); }
             UpdateTransportUi();
         }
 
@@ -44,22 +70,64 @@ namespace MediaAudioExtractor
             _wave.Position = 0;
             _wave.Invalidate();
             UpdateTimeLabel();
+            UpdateTransportUi();
         }
 
         private void OnAudition(object sender, EventArgs e)
         {
             if (!_player.IsOpen) { return; }
+            double len = _wave.SelEnd - _wave.SelStart;
+            if (!Limits.IsValidClipDuration(len))
+            {
+                _lblDownStatus.Text = "选区太短（至少 0.05 秒），无法试听";
+                return;
+            }
+            _wave.Position = _wave.SelStart;
+            _wave.Invalidate();
+            UpdateTimeLabel();
             _player.PlayRange(_wave.SelStart * 1000.0, _wave.SelEnd * 1000.0);
             string err = _player.LastError;
             if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
-            _ticker.Start();
+            else if (_player.IsPlaying && !_ticker.Enabled) { _ticker.Start(); }
             UpdateTransportUi();
         }
 
         private void OnWaveSeek(object sender, EventArgs e)
         {
+            UpdateTimeLabel();
+            _wave.Invalidate();
             if (!_player.IsOpen) { return; }
+            _seekCommitCount++;
             _player.Seek(_wave.Position * 1000.0);
+            string err = _player.LastError;
+            if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
+            // 播放中提交 Seek 后继续播放（后端 Seek 会保持播放状态）
+            if (_player.IsPlaying && !_ticker.Enabled) { _ticker.Start(); }
+            UpdateTransportUi();
+        }
+
+        /// <summary>把波形播放头设置到指定秒数并提交一次 Seek（保持暂停/播放状态）。</summary>
+        private void SeekTo(double seconds)
+        {
+            if (_session == null || !_wave.HasAudio) { return; }
+            double dur = _wave.Duration;
+            if (double.IsNaN(seconds) || double.IsInfinity(seconds)) { return; }
+            if (seconds < 0) { seconds = 0; }
+            if (seconds > dur) { seconds = dur; }
+            seconds = Math.Round(seconds, 3, MidpointRounding.AwayFromZero);
+            _wave.Position = seconds;
+            OnWaveSeek(null, EventArgs.Empty);
+        }
+
+        /// <summary>把界面播放头同步为播放器当前位置。</summary>
+        private void SyncWaveToPlayerPosition()
+        {
+            if (!_player.IsOpen) { return; }
+            double sec = _player.PositionMs / 1000.0;
+            if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
+            if (_wave.Duration > 0 && sec > _wave.Duration) { sec = _wave.Duration; }
+            _wave.Position = sec;
+            _wave.Invalidate();
             UpdateTimeLabel();
         }
 
@@ -76,18 +144,29 @@ namespace MediaAudioExtractor
             if (!_player.IsPlaying)
             {
                 _ticker.Stop();
+                // 播放自然结束 / 选区试听到达终点 / 播放失败：同步最终位置并刷新一次
+                SyncWaveToPlayerPosition();
+                string err = _player.LastError;
+                if (!string.IsNullOrEmpty(err)) { _lblDownStatus.Text = "⚠ " + err; }
                 UpdateTransportUi();
                 return;
             }
-            _wave.Position = _player.PositionMs / 1000.0;
-            if (_wave.Position > _wave.Duration) { _wave.Position = _wave.Duration; }
+            double sec = _player.PositionMs / 1000.0;
+            if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
+            if (_wave.Duration > 0 && sec > _wave.Duration) { sec = _wave.Duration; }
+            _wave.Position = sec;
             _wave.Invalidate();
             UpdateTimeLabel();
         }
 
         private void UpdateTransportUi()
         {
-            _btnPlay.Text = _player.IsPlaying ? "⏸ 暂停" : "▶ 播放";
+            string want;
+            if (!_player.IsOpen) { want = "▶ 播放"; }
+            else if (_player.IsPlaying) { want = "⏸ 暂停"; }
+            else if (_player.IsPaused) { want = "▶ 继续"; }
+            else { want = "▶ 播放"; }
+            if (_btnPlay.Text != want) { _btnPlay.Text = want; }
         }
 
         private void UpdateTimeLabel()
@@ -106,10 +185,11 @@ namespace MediaAudioExtractor
         /// </summary>
         internal static void SetNumValue(NumericUpDown nu, double seconds)
         {
-            if (double.IsNaN(seconds) || double.IsInfinity(seconds)) { seconds = 0; }
-            decimal v = (decimal)Math.Round(seconds, 1);
-            if (v < nu.Minimum) { v = nu.Minimum; }
-            if (v > nu.Maximum) { v = nu.Maximum; }
+            double r = Fmt.Tenths(seconds);   // NaN/Infinity → 0；统一 0.1 秒四舍五入
+            decimal v;
+            if (r <= (double)nu.Minimum) { v = nu.Minimum; }
+            else if (r >= (double)nu.Maximum) { v = nu.Maximum; }
+            else { v = (decimal)r; }
             nu.Value = v;
         }
 
@@ -132,8 +212,8 @@ namespace MediaAudioExtractor
             double b = (double)_numEnd.Value;
             if (double.IsNaN(a) || double.IsInfinity(a)) { a = 0; }
             if (double.IsNaN(b) || double.IsInfinity(b)) { b = 0; }
-            a = Math.Round(a, 1);
-            b = Math.Round(b, 1);
+            a = Fmt.Tenths(a);
+            b = Fmt.Tenths(b);
             if (a < 0) { a = 0; }
             if (b < 0) { b = 0; }
             if (a > maxVal) { a = maxVal; }
@@ -141,13 +221,13 @@ namespace MediaAudioExtractor
 
             if (a > b)
             {
-                if (a >= maxVal - 0.0001) { b = maxVal; a = Math.Max(0, Math.Round(maxVal - 0.1, 1)); }
-                else { b = Math.Min(maxVal, Math.Round(a + 0.1, 1)); }
+                if (a >= maxVal - 0.0001) { b = maxVal; a = Math.Max(0, Fmt.Tenths(maxVal - 0.1)); }
+                else { b = Math.Min(maxVal, Fmt.Tenths(a + 0.1)); }
             }
             if (b - a < Limits.MinClipSeconds && maxVal >= Limits.MinClipSeconds)
             {
-                if (a + 0.1 <= maxVal + 0.0001) { b = Math.Min(maxVal, Math.Round(a + 0.1, 1)); }
-                else { a = Math.Max(0, Math.Round(b - 0.1, 1)); }
+                if (a + 0.1 <= maxVal + 0.0001) { b = Math.Min(maxVal, Fmt.Tenths(a + 0.1)); }
+                else { a = Math.Max(0, Fmt.Tenths(b - 0.1)); }
             }
 
             _syncing = true;
@@ -167,22 +247,46 @@ namespace MediaAudioExtractor
 
         private void OnMarkStart(object sender, EventArgs e)
         {
-            if (!_wave.HasAudio) { return; }
-            double p = _wave.Position;
-            if (p > _wave.SelEnd - Limits.MinClipSeconds) { p = Math.Max(0, _wave.SelEnd - Limits.MinClipSeconds); }
-            _wave.SelStart = p;
-            _wave.Invalidate();
-            OnWaveSelection(null, EventArgs.Empty);
+            MarkStartAtPosition();
         }
 
         private void OnMarkEnd(object sender, EventArgs e)
         {
-            if (!_wave.HasAudio) { return; }
+            MarkEndAtPosition();
+        }
+
+        private bool MarkStartAtPosition()
+        {
+            if (!_wave.HasAudio) { return false; }
+            double dur = _wave.Duration;
+            double min = Limits.MinClipSeconds;
             double p = _wave.Position;
-            if (p < _wave.SelStart + Limits.MinClipSeconds) { p = Math.Min(_wave.Duration, _wave.SelStart + Limits.MinClipSeconds); }
-            _wave.SelEnd = p;
+            if (p < 0) { p = 0; }
+            if (p > dur) { p = dur; }
+            if (dur >= min && p > dur - min) { p = dur - min; }
+            _wave.SelStart = p;
+            if (_wave.SelEnd < p + min) { _wave.SelEnd = Math.Min(dur, p + min); }
+            if (_wave.SelEnd < _wave.SelStart) { _wave.SelEnd = _wave.SelStart; }
             _wave.Invalidate();
             OnWaveSelection(null, EventArgs.Empty);
+            return true;
+        }
+
+        private bool MarkEndAtPosition()
+        {
+            if (!_wave.HasAudio) { return false; }
+            double dur = _wave.Duration;
+            double min = Limits.MinClipSeconds;
+            double p = _wave.Position;
+            if (p < 0) { p = 0; }
+            if (p > dur) { p = dur; }
+            if (dur >= min && p < min) { p = min; }
+            _wave.SelEnd = p;
+            if (_wave.SelStart > p - min) { _wave.SelStart = Math.Max(0, p - min); }
+            if (_wave.SelEnd < _wave.SelStart) { _wave.SelEnd = _wave.SelStart; }
+            _wave.Invalidate();
+            OnWaveSelection(null, EventArgs.Empty);
+            return true;
         }
 
         private void OnSelectAll(object sender, EventArgs e)
@@ -323,9 +427,9 @@ namespace MediaAudioExtractor
         {
             double len = _wave.SelEnd - _wave.SelStart;
             if (len < 0) { len = 0; }
-            _lblSelLen.Text = "选区时长：" + Fmt.Num(len) + " 秒";
+            _lblSelLen.Text = "选区时长：" + Fmt.One(len) + " 秒";
             _lblExportStatus.Text = "选区 " + Fmt.Clock(_wave.SelStart) + " ~ " + Fmt.Clock(_wave.SelEnd) +
-                                    "（" + Fmt.Num(len) + " 秒）" +
+                                    "（" + Fmt.One(len) + " 秒）" +
                                     (_session != null ? "    源：" + _session.Title : "");
             UpdateDefaultName();
         }

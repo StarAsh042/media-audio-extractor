@@ -1,22 +1,12 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
-using System.IO;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
     // ------------------------------------------------------------------
-    //  播放器：winmm MCI（waveaudio），支持定位 / 区间播放
+    //  播放器：winmm MCI（waveaudio），支持定位 / 区间播放 / 暂停续播
     // ------------------------------------------------------------------
     internal sealed class MciPlayer : IDisposable, IAudioPlayer
     {
@@ -28,11 +18,15 @@ namespace MediaAudioExtractor
 
         private const string Alias = "maepreview";
         private bool _open;
+        private bool _paused;
+        private double _pendingSeekMs = -1;
+        private string _lastError = "";
 
         public bool IsOpen { get { return _open; } }
+        public bool IsPaused { get { return _open && _paused; } }
         public double LengthMs { get; private set; }
-        /// <summary>MCI 的失败都通过 Open 的返回值上报，这里恒为空串。</summary>
-        public string LastError { get { return ""; } }
+        /// <summary>最近一次 open/play/pause/resume/seek 的失败原因（成功时为空串）。</summary>
+        public string LastError { get { return _lastError; } }
 
         private static int Raw(string cmd, out string ret)
         {
@@ -54,9 +48,14 @@ namespace MediaAudioExtractor
         public string Open(string wavPath)
         {
             Close();
+            _lastError = "";
             string ret;
             int r = Raw("open \"" + wavPath + "\" type waveaudio alias " + Alias, out ret);
-            if (r != 0) { return ErrorText(r); }
+            if (r != 0)
+            {
+                _lastError = ErrorText(r);
+                return _lastError;
+            }
             _open = true;
             Raw("set " + Alias + " time format milliseconds", out ret);
             double len = 0;
@@ -97,25 +96,71 @@ namespace MediaAudioExtractor
         public void PlayFrom(double ms)
         {
             if (!_open) { return; }
-            string ret;
             int m = (int)Math.Max(0, ms);
-            Raw("play " + Alias + " from " + m, out ret);
+            string ret;
+            Raw("stop " + Alias, out ret);
+            Raw("seek " + Alias + " to " + m, out ret);
+            int r = Raw("play " + Alias + " from " + m, out ret);
+            if (r != 0) { _lastError = ErrorText(r); return; }
+            _paused = false;
+            _pendingSeekMs = -1;
+            _lastError = "";
         }
 
         public void PlayRange(double fromMs, double toMs)
         {
             if (!_open) { return; }
-            string ret;
             int a = (int)Math.Max(0, fromMs);
             int b = (int)Math.Max(a + 50, toMs);
-            Raw("play " + Alias + " from " + a + " to " + b, out ret);
+            string ret;
+            Raw("stop " + Alias, out ret);
+            Raw("seek " + Alias + " to " + a, out ret);
+            int r = Raw("play " + Alias + " from " + a + " to " + b, out ret);
+            if (r != 0) { _lastError = ErrorText(r); return; }
+            _paused = false;
+            _pendingSeekMs = -1;
+            _lastError = "";
         }
 
         public void Pause()
         {
-            if (!_open) { return; }
+            if (!_open || _paused || !IsPlaying) { return; }
             string ret;
-            Raw("pause " + Alias, out ret);
+            int r = Raw("pause " + Alias, out ret);
+            if (r != 0) { _lastError = ErrorText(r); return; }
+            _paused = true;
+            _lastError = "";
+        }
+
+        /// <summary>
+        /// 从暂停状态继续。暂停期间若调用过 Seek，则从新位置重新 play，
+        /// 否则先尝试 MCI 的 resume，失败时回退到按当前位置重新 play。
+        /// </summary>
+        public void Resume()
+        {
+            if (!_open || !_paused) { return; }
+            string ret;
+            if (_pendingSeekMs >= 0)
+            {
+                int m = (int)_pendingSeekMs;
+                _pendingSeekMs = -1;
+                Raw("stop " + Alias, out ret);
+                int r = Raw("play " + Alias + " from " + m, out ret);
+                if (r != 0) { _lastError = ErrorText(r); return; }
+                _paused = false;
+                _lastError = "";
+                return;
+            }
+            int rr = Raw("resume " + Alias, out ret);
+            if (rr != 0)
+            {
+                int m = (int)Math.Max(0, PositionMs);
+                Raw("stop " + Alias, out ret);
+                int r2 = Raw("play " + Alias + " from " + m, out ret);
+                if (r2 != 0) { _lastError = ErrorText(r2); return; }
+            }
+            _paused = false;
+            _lastError = "";
         }
 
         public void Stop()
@@ -124,13 +169,39 @@ namespace MediaAudioExtractor
             string ret;
             Raw("stop " + Alias, out ret);
             Raw("seek " + Alias + " to 0", out ret);
+            _paused = false;
+            _pendingSeekMs = -1;
+            _lastError = "";
         }
 
         public void Seek(double ms)
         {
             if (!_open) { return; }
+            int m = (int)Math.Max(0, ms);
             string ret;
-            Raw("seek " + Alias + " to " + (int)Math.Max(0, ms), out ret);
+            if (_paused)
+            {
+                // 暂停时保持暂停：优先原地 seek，同时记下挂起位置，
+                // Resume 时直接从该位置重新 play，兼容个别驱动 paused 下 seek 不生效的情况。
+                int r = Raw("seek " + Alias + " to " + m, out ret);
+                if (r != 0) { _lastError = ErrorText(r); return; }
+                _pendingSeekMs = m;
+                _lastError = "";
+                return;
+            }
+            bool wasPlaying = IsPlaying;
+            if (wasPlaying)
+            {
+                Raw("stop " + Alias, out ret);
+                int r = Raw("play " + Alias + " from " + m, out ret);
+                if (r != 0) { _lastError = ErrorText(r); return; }
+            }
+            else
+            {
+                int r = Raw("seek " + Alias + " to " + m, out ret);
+                if (r != 0) { _lastError = ErrorText(r); return; }
+            }
+            _lastError = "";
         }
 
         public void Close()
@@ -140,6 +211,8 @@ namespace MediaAudioExtractor
             Raw("stop " + Alias, out ret);
             Raw("close " + Alias, out ret);
             _open = false;
+            _paused = false;
+            _pendingSeekMs = -1;
         }
 
         public void Dispose() { Close(); }

@@ -1,17 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Globalization;
-using System.IO;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace MediaAudioExtractor
 {
@@ -28,6 +15,7 @@ namespace MediaAudioExtractor
 
         public bool IsOpen { get { return _active != null && _active.IsOpen; } }
         public bool IsPlaying { get { return _active != null && _active.IsPlaying; } }
+        public bool IsPaused { get { return _active != null && _active.IsPaused; } }
         public double LengthMs { get { return _active == null ? 0 : _active.LengthMs; } }
         public double PositionMs { get { return _active == null ? 0 : _active.PositionMs; } }
         public string LastError { get { return _active == null ? "" : _active.LastError; } }
@@ -57,6 +45,7 @@ namespace MediaAudioExtractor
         public void PlayFrom(double ms) { if (_active != null) { _active.PlayFrom(ms); } }
         public void PlayRange(double a, double b) { if (_active != null) { _active.PlayRange(a, b); } }
         public void Pause() { if (_active != null) { _active.Pause(); } }
+        public void Resume() { if (_active != null) { _active.Resume(); } }
         public void Stop() { if (_active != null) { _active.Stop(); } }
         public void Seek(double ms) { if (_active != null) { _active.Seek(ms); } }
 

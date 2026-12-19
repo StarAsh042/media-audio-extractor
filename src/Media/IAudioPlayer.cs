@@ -16,12 +16,13 @@ using Microsoft.Win32;
 namespace MediaAudioExtractor
 {
     // ------------------------------------------------------------------
-    //  播放器统一接口：MCI（WAV）与 WPF MediaPlayer（m4a / mp3 等）都实现它
+    //  播放器统一接口：MCI（WAV）与 waveOut + ffmpeg（m4a / mp3 等）都实现它
     // ------------------------------------------------------------------
     internal interface IAudioPlayer
     {
         bool IsOpen { get; }
         bool IsPlaying { get; }
+        bool IsPaused { get; }
         double LengthMs { get; }
         double PositionMs { get; }
         /// <summary>最近一次播放失败的原因（无错误时为空串）。</summary>
@@ -30,6 +31,8 @@ namespace MediaAudioExtractor
         void PlayFrom(double ms);
         void PlayRange(double fromMs, double toMs);
         void Pause();
+        /// <summary>从暂停状态继续播放（不重建解码/设备）。</summary>
+        void Resume();
         void Stop();
         void Seek(double ms);
         void Close();
