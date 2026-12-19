@@ -38,6 +38,7 @@ namespace MediaAudioExtractor
     internal static class KxPaint
     {
         private static readonly Pen RidgePen = new Pen(Color.FromArgb(70, 20, 10, 6));
+        private static readonly Pen RidgeLightPen = new Pen(Color.FromArgb(46, 205, 165, 125));
 
         // ---------------- 机壳 ----------------
         public static void Case(Graphics g, Size size)
@@ -401,7 +402,12 @@ namespace MediaAudioExtractor
                 int y1 = body.Y + body.Height / 2 + (int)Math.Round(Math.Sin(ang) * (body.Height / 2.0 - 3));
                 int x2 = body.X + body.Width / 2 + (int)Math.Round(Math.Cos(ang) * (body.Width / 2.0 - 1));
                 int y2 = body.Y + body.Height / 2 + (int)Math.Round(Math.Sin(ang) * (body.Height / 2.0 - 1));
-                g.DrawLine(RidgePen, x1, y1, x2, y2);
+                g.DrawLine(i % 2 == 0 ? RidgePen : RidgeLightPen, x1, y1, x2, y2);
+            }
+            // 圆顶主高光弧
+            using (Pen dome = new Pen(Color.FromArgb(85, 255, 240, 220), 2f))
+            {
+                g.DrawArc(dome, body.X + 3, body.Y + 3, body.Width - 6, body.Height - 6, 200, 70);
             }
             Rectangle inner = new Rectangle(body.X + 5, body.Y + 5, body.Width - 10, body.Height - 10);
             using (LinearGradientBrush lb2 = new LinearGradientBrush(
