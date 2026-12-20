@@ -59,7 +59,7 @@ namespace MediaAudioExtractor
         private Rectangle _rcPatchPlate, _rcMonitorPlate, _rcGrille, _rcVuL, _rcVuR;
         private int _headerH = 56, _footerH = 36;
         private Size _lastLayoutSize;
-        private bool _inSizeMove;   // 正在拖动边框/最大化动画：期间拉伸缓存，松手后再排版
+        private bool _inSizeMove;   // 正在拖动窗口或系统正在调整尺寸：期间拉伸缓存，松手后再排版
         private bool _staleLayers;  // 尺寸已变但图层尚未重新烘焙（延迟到窗口稳定后）
         private System.Windows.Forms.Timer _settleTimer;
         private string _hover;
@@ -189,7 +189,7 @@ namespace MediaAudioExtractor
 
             Resize += delegate { if (!_inSizeMove) { LayoutKx9(); } };
 
-            // 尺寸稳定后再重新烘焙图层（最大化/还原先立即拉伸旧图层，避免卡顿）
+            // 尺寸变化（DPI/系统调整）稳定后再重新烘焙图层：先拉伸旧图层，避免卡顿
             _settleTimer = new System.Windows.Forms.Timer();
             _settleTimer.Interval = 160;
             _settleTimer.Tick += delegate
@@ -344,9 +344,8 @@ namespace MediaAudioExtractor
             int kx = ClientSize.Width - Px(24, s) - kw;
             _hitFixed.Clear();
             _hitFixed["winClose"] = new Rectangle(kx, Px(12, s), kw, kh);
-            _hitFixed["winMax"] = new Rectangle(kx - Px(6, s) - kw, Px(12, s), kw, kh);
-            _hitFixed["winMin"] = new Rectangle(kx - Px(12, s) - kw * 2, Px(12, s), kw, kh);
-            _hitFixed["help"] = new Rectangle(kx - Px(18, s) - kw * 3, Px(12, s), kw, kh);
+            _hitFixed["winMin"] = new Rectangle(kx - Px(6, s) - kw, Px(12, s), kw, kh);
+            _hitFixed["help"] = new Rectangle(kx - Px(12, s) - kw * 2, Px(12, s), kw, kh);
 
             // 画布的最小可滚动区域：内容按虚拟坐标排布，小窗口时统一滚动
             int needW = _rcMonitor.Right + Px(24, s);
@@ -453,7 +452,6 @@ namespace MediaAudioExtractor
 
             KxPaint.Chrome(g, ClientSize);
             KxPaint.Key(g, RF("winMin"), "–", KxKeyKind.Plastic, true, false, _pressed == "winMin");
-            KxPaint.Key(g, RF("winMax"), "□", KxKeyKind.Plastic, true, false, _pressed == "winMax");
             KxPaint.Key(g, RF("winClose"), "✕", KxKeyKind.Plastic, true, false, _pressed == "winClose");
             KxPaint.Key(g, RF("help"), "?", KxKeyKind.Plastic, true, _helpMode, _pressed == "help");
             if (_helpMode) { PaintHelp(g); }
@@ -801,7 +799,7 @@ namespace MediaAudioExtractor
 
         private int NonClientHit(Point p)
         {
-            // 只允许从顶部标题区拖动窗口；边框不再缩放（尺寸固定，仅最大化/还原）
+            // 只允许从顶部标题区拖动窗口；窗口固定尺寸，不可缩放/最大化
             if (p.Y >= 0 && p.Y < _headerH) { return 2; }
             return 1;
         }
@@ -900,16 +898,9 @@ namespace MediaAudioExtractor
             _canvas.Invalidate();
         }
 
-        internal void CanvasDoubleClick()
-        {
-            Point p = _canvas.PointToClient(MousePosition);
-            if (p.Y >= 0 && p.Y < _headerH && HitId(p) == null) { OnToggleMaximize(); }
-        }
-
         private void InvokeKey(string id)
         {
             if (id == "winMin") { WindowState = FormWindowState.Minimized; return; }
-            if (id == "winMax") { OnToggleMaximize(); return; }
             if (id == "winClose") { Close(); return; }
             if (id == "help") { _helpMode = !_helpMode; _canvas.Invalidate(); return; }
             if (id == "tabWave") { SetWaveTab(false); return; }
@@ -1046,21 +1037,6 @@ namespace MediaAudioExtractor
             _progress = v < 0 ? 0 : (v > 100 ? 100 : v);
             if (_canvas != null) { _canvas.Invalidate(); }
         }
-
-        private void OnToggleMaximize()
-        {
-            if (WindowState == FormWindowState.Maximized)
-            {
-                WindowState = FormWindowState.Normal;
-            }
-            else
-            {
-                MaximizedBounds = Screen.FromControl(this).WorkingArea;
-                WindowState = FormWindowState.Maximized;
-            }
-        }
-
-        internal void ProbeToggleMaximize() { OnToggleMaximize(); }
 
         protected override void Dispose(bool disposing)
         {
