@@ -29,7 +29,6 @@ namespace MediaAudioExtractor
         protected override void OnMouseMove(MouseEventArgs e) { _owner.CanvasMouseMove(e); base.OnMouseMove(e); }
         protected override void OnMouseUp(MouseEventArgs e) { _owner.CanvasMouseUp(e); base.OnMouseUp(e); }
         protected override void OnMouseLeave(EventArgs e) { _owner.CanvasMouseLeave(); base.OnMouseLeave(e); }
-        protected override void OnDoubleClick(EventArgs e) { _owner.CanvasDoubleClick(); base.OnDoubleClick(e); }
     }
 
     // ------------------------------------------------------------------
