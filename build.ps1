@@ -15,6 +15,13 @@ $ico  = Join-Path $root 'assets\icon.ico'
 $yt   = Join-Path $root 'tools\yt-dlp.exe'
 $ff   = Join-Path $root 'tools\ffmpeg.exe'
 $out  = Join-Path $root 'dist\MediaAudioExtractor.exe'
+$uiDir = Join-Path $root 'assets\ui'
+$uiRes = @()
+if (Test-Path $uiDir) {
+    $uiRes = @(Get-ChildItem -Path $uiDir -Filter '*.png' | Sort-Object Name | ForEach-Object {
+        "/resource:$($_.FullName),ui/$($_.Name)"
+    })
+}
 
 if ($srcs.Count -eq 0) { throw "no .cs source files under: $srcDir" }
 foreach ($f in @($asm, $ico)) {
@@ -48,7 +55,7 @@ $cscArgs = @(
     '/reference:System.Drawing.dll',
     '/reference:System.Windows.Forms.dll',
     "/out:$out"
-) + $srcs
+) + $uiRes + $srcs
 
 Write-Host 'Compiling (embedding ~84 MB ffmpeg, this takes a few seconds)...' -ForegroundColor Cyan
 $sw = [Diagnostics.Stopwatch]::StartNew()

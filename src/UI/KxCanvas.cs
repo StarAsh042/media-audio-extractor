@@ -517,10 +517,40 @@ namespace MediaAudioExtractor
         // ---------------- 喇叭罩 ----------------
         private static Bitmap _grilleCache;
         private static Size _grilleSize;
+        private static Bitmap _grilleAsset;
+        private static bool _grilleAssetTried;
+
+        /// <summary>内嵌的离线烘焙资源（assets/ui/*.png）；缺失时返回 null 走程序化绘制。</summary>
+        private static Bitmap GrilleAsset()
+        {
+            if (_grilleAssetTried) { return _grilleAsset; }
+            _grilleAssetTried = true;
+            try
+            {
+                using (System.IO.Stream st = typeof(KxPaint).Assembly.GetManifestResourceStream("ui/grille.png"))
+                {
+                    if (st != null)
+                    {
+                        using (Image img = Image.FromStream(st)) { _grilleAsset = new Bitmap(img); }
+                    }
+                }
+            }
+            catch (Exception) { _grilleAsset = null; }
+            return _grilleAsset;
+        }
 
         public static void Grille(Graphics g, Rectangle r)
         {
             if (r.Width < 10 || r.Height < 10) { return; }
+            Bitmap baked = GrilleAsset();
+            if (baked != null)
+            {
+                InterpolationMode old = g.InterpolationMode;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(baked, r);
+                g.InterpolationMode = old;
+                return;
+            }
             if (_grilleCache == null || _grilleSize != r.Size)
             {
                 if (_grilleCache != null) { _grilleCache.Dispose(); }
