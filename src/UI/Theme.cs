@@ -130,7 +130,8 @@ namespace MediaAudioExtractor
             {
                 tb.BackColor = LogBack;
                 tb.ForeColor = Kx9.DisplayText;
-                tb.BorderStyle = BorderStyle.FixedSingle;
+                tb.BorderStyle = BorderStyle.None;   // 嵌框由画布上的 InputWell 绘制
+                tb.AutoSize = false;                 // 保持布局指定的行高（无边框单行框默认会缩到 16px）
             }
 
             ComboBox cb = root as ComboBox;
@@ -149,7 +150,7 @@ namespace MediaAudioExtractor
             {
                 nu.BackColor = InputBack;
                 nu.ForeColor = Kx9.DisplayText;
-                nu.BorderStyle = BorderStyle.FixedSingle;
+                nu.BorderStyle = BorderStyle.None;   // 嵌框与右侧摇杆由画布绘制
             }
 
             CheckBox chk = root as CheckBox;

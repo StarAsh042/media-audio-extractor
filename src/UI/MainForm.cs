@@ -479,6 +479,8 @@ namespace MediaAudioExtractor
         {
             _theme = t;
             t.Apply(this);
+            // 主题会改 NumericUpDown 边框样式并移动其内部子控件，重新排一次让自绘摇杆对齐
+            if (_canvas != null) { LayoutKx9(); }
             ApplyTitleBarTheme();
             Invalidate(true);
         }
