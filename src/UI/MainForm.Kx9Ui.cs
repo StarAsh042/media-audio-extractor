@@ -52,10 +52,12 @@ namespace MediaAudioExtractor
         // ---- 静态层缓存与布局矩形 ----
         private Bitmap _caseLayer, _contentLayer;
         private Size _staticSize;
+        private KxRocker _rockerFadeIn, _rockerFadeOut, _rockerGain, _rockerStart, _rockerEnd;
         private readonly Dictionary<string, Rectangle> _hitFixed = new Dictionary<string, Rectangle>();
         private Rectangle _rcSource, _rcShaping, _rcPatch, _rcMonitor;
         private Rectangle _rcWavePanel, _rcTransport, _rcExport;
-        private Rectangle _rcSrcDisplay, _rcLogDisplay, _rcTimeDisplay;
+        private Rectangle _rcSrcDisplay, _rcLogDisplay, _rcTimeDisplay, _rcLogScroll;
+        private bool _logDragging;
         private Rectangle _rcPatchPlate, _rcMonitorPlate, _rcGrille, _rcVuL, _rcVuR;
         private int _headerH = 56, _footerH = 36;
         private Size _lastLayoutSize;
@@ -100,10 +102,11 @@ namespace MediaAudioExtractor
             _txtName = new TextBox();
             _txtName.TextChanged += OnNameChanged;
 
-            _txtLog = new TextBox();
+            _txtLog = new KxLogBox();
+            ((KxLogBox)_txtLog).Scrolled = delegate { if (_canvas != null) { _canvas.Invalidate(); } };
             _txtLog.Multiline = true;
             _txtLog.ReadOnly = true;
-            _txtLog.ScrollBars = ScrollBars.Vertical;
+            _txtLog.ScrollBars = ScrollBars.None;   // 滚动条由画布自绘（暗色）
             _txtLog.WordWrap = false;
             _txtLog.Tag = "log";
 
@@ -114,14 +117,20 @@ namespace MediaAudioExtractor
                 "最好音质（自动）", "标准（≤128 kbps）", "省流量（≤64 kbps）"
             });
             _cmbQuality.SelectedIndex = 0;
+            _cmbQuality.Visible = false;   // 由画布上的自绘选择器显示，ComboBox 仅作状态载体
+            _cmbQuality.TabStop = false;
 
             _cmbFormat = new ComboBox();
             _cmbFormat.DropDownStyle = ComboBoxStyle.DropDownList;
             _cmbFormat.Items.AddRange(AudioFormats.DisplayNames());
             _cmbFormat.SelectedIndex = 0;
+            _cmbFormat.Visible = false;    // 格式由导出行五个分段键直接选择
+            _cmbFormat.TabStop = false;
 
             _cmbBitrate = new ComboBox();
             _cmbBitrate.DropDownStyle = ComboBoxStyle.DropDownList;
+            _cmbBitrate.Visible = false;   // 由画布上的自绘选择器显示
+            _cmbBitrate.TabStop = false;
 
             _numFadeIn = MakeNum();
             _numFadeIn.DecimalPlaces = 1;
@@ -160,6 +169,23 @@ namespace MediaAudioExtractor
             _chkLoudnorm.Size = new Size(1, 1);
             _chkLoudnorm.Location = new Point(2, 0);
             _chkLoudnorm.Visible = false;
+
+            // 数值框右侧的自绘摇杆（挂在 NumericUpDown 内、盖住系统白色箭头）
+            _rockerFadeIn = new KxRocker(_numFadeIn);
+            _rockerFadeOut = new KxRocker(_numFadeOut);
+            _rockerGain = new KxRocker(_numGain);
+            _rockerStart = new KxRocker(_numStart);
+            _rockerEnd = new KxRocker(_numEnd);
+            _numFadeIn.Controls.Add(_rockerFadeIn);
+            _numFadeOut.Controls.Add(_rockerFadeOut);
+            _numGain.Controls.Add(_rockerGain);
+            _numStart.Controls.Add(_rockerStart);
+            _numEnd.Controls.Add(_rockerEnd);
+            AttachRocker(_numFadeIn, _rockerFadeIn);
+            AttachRocker(_numFadeOut, _rockerFadeOut);
+            AttachRocker(_numGain, _rockerGain);
+            AttachRocker(_numStart, _rockerStart);
+            AttachRocker(_numEnd, _rockerEnd);
 
             _wave = new WaveformView();
             _wave.SelectionChanged += OnWaveSelection;
@@ -248,7 +274,7 @@ namespace MediaAudioExtractor
             _rcWavePanel = new Rectangle(centerX, _headerH, centerW, colH - Px(BottomBoxH, s));
             _rcTransport = new Rectangle(centerX, _rcWavePanel.Bottom, centerW, Px(TransportH, s));
             _rcExport = new Rectangle(centerX, _rcTransport.Bottom + Px(10, s), centerW,
-                                     colH - Px(BottomBoxH, s) - Px(TransportH, s) - Px(10, s));
+                                     Px(BottomBoxH, s) - Px(TransportH, s) - Px(10, s));
             _rcMonitor = new Rectangle(centerX + centerW, _headerH, Px(ColRightW, s), colH);
 
             _hit.Clear();
@@ -262,6 +288,7 @@ namespace MediaAudioExtractor
             Hit("video", _rcSource.X + Px(126, s), _rcSource.Y + Px(142, s), Px(92, s), Px(28, s));
             Hit("cancel", _rcSource.X + Px(222, s), _rcSource.Y + Px(142, s), Px(88, s), Px(28, s));
             Place(_cmbQuality, _rcSource.X + Px(52, s), _rcSource.Y + Px(174, s), Px(148, s), Px(25, s));
+            Hit("selQuality", _rcSource.X + Px(52, s), _rcSource.Y + Px(174, s), Px(148, s), Px(25, s));
             Place(_txtOut, _rcSource.X + Px(10, s), _rcSource.Y + Px(202, s), _rcSource.Width - Px(94, s), Px(23, s));
             Hit("browse", _rcSource.X + Px(242, s), _rcSource.Y + Px(201, s), Px(68, s), Px(25, s));
 
@@ -269,6 +296,9 @@ namespace MediaAudioExtractor
             Place(_numFadeIn, _rcShaping.X + Px(46, s), _rcShaping.Y + Px(26, s), Px(64, s), Px(23, s));
             Place(_numFadeOut, _rcShaping.X + Px(170, s), _rcShaping.Y + Px(26, s), Px(64, s), Px(23, s));
             Place(_numGain, _rcShaping.X + Px(46, s), _rcShaping.Y + Px(56, s), Px(64, s), Px(23, s));
+            PlaceRocker(_rockerFadeIn, _numFadeIn, s);
+            PlaceRocker(_rockerFadeOut, _numFadeOut, s);
+            PlaceRocker(_rockerGain, _numGain, s);
             Hit("lowcut", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(86, s), Px(104, s), Px(22, s));
             Hit("loudnorm", _rcShaping.X + Px(128, s), _rcShaping.Y + Px(86, s), Px(110, s), Px(22, s));
             Hit("knobTrim", _rcShaping.X + Px(250, s), _rcShaping.Y + Px(72, s), Px(58, s), Px(76, s));
@@ -279,8 +309,13 @@ namespace MediaAudioExtractor
             int logH = Math.Max(Px(50, s), plateY - Px(6, s) - _rcPatch.Y - Px(28, s));
             _rcLogDisplay = new Rectangle(_rcPatch.X + Px(10, s), _rcPatch.Y + Px(28, s),
                                           _rcPatch.Width - Px(20, s), logH);
-            Place(_txtLog, _rcLogDisplay.X + Px(8, s), _rcLogDisplay.Y + Px(22, s),
-                  _rcLogDisplay.Width - Px(16, s), Math.Max(Px(20, s), logH - Px(30, s)));
+            Rectangle logText = new Rectangle(_rcLogDisplay.X + Px(8, s), _rcLogDisplay.Y + Px(22, s),
+                Math.Max(Px(40, s), _rcLogDisplay.Width - Px(16, s) - Px(10, s) - Px(4, s)),
+                Math.Max(Px(20, s), logH - Px(30, s)));
+            Place(_txtLog, logText.X, logText.Y, logText.Width, logText.Height);
+            _rcLogScroll = new Rectangle(_rcLogDisplay.Right - Px(8, s) - Px(10, s), logText.Y,
+                                         Px(10, s), logText.Height);
+            Hit("logScroll", _rcLogScroll.X, _rcLogScroll.Y, _rcLogScroll.Width, _rcLogScroll.Height);
 
             // ---------- 中列：走纸 ----------
             int wpW = _rcWavePanel.Width, wpH = _rcWavePanel.Height;
@@ -295,15 +330,17 @@ namespace MediaAudioExtractor
             int rowB = _rcWavePanel.Bottom - Px(31, s);
             Place(_numStart, _rcWavePanel.X + Px(48, s), rowA, Px(74, s), Px(23, s));
             Place(_numEnd, _rcWavePanel.X + Px(162, s), rowA, Px(74, s), Px(23, s));
+            PlaceRocker(_rockerStart, _numStart, s);
+            PlaceRocker(_rockerEnd, _numEnd, s);
             Hit("selectAll", _rcWavePanel.X + Px(244, s), rowA, Px(64, s), Px(28, s));
             Hit("focusSel", _rcWavePanel.X + Px(312, s), rowA, Px(78, s), Px(28, s));
             Hit("goStart", _rcWavePanel.X + Px(394, s), rowA, Px(82, s), Px(28, s));
 
             Hit("markStart", _rcWavePanel.X + Px(12, s), rowB, Px(92, s), Px(28, s));
             Hit("markEnd", _rcWavePanel.X + Px(108, s), rowB, Px(92, s), Px(28, s));
-            Hit("zoomOut", _rcWavePanel.X + Px(204, s), rowB, Px(44, s), Px(28, s));
-            Hit("zoomIn", _rcWavePanel.X + Px(252, s), rowB, Px(44, s), Px(28, s));
-            Hit("fitAll", _rcWavePanel.X + Px(300, s), rowB, Px(60, s), Px(28, s));
+            Hit("zoomOut", _rcWavePanel.X + Px(204, s), rowB, Px(60, s), Px(28, s));
+            Hit("zoomIn", _rcWavePanel.X + Px(268, s), rowB, Px(60, s), Px(28, s));
+            Hit("fitAll", _rcWavePanel.X + Px(332, s), rowB, Px(60, s), Px(28, s));
 
             // ---------- 中列：传输排 ----------
             int ty = _rcTransport.Y + Px(22, s);
@@ -325,6 +362,7 @@ namespace MediaAudioExtractor
             }
             Place(_cmbFormat, _rcExport.X + Px(288, s), _rcExport.Y + Px(26, s), Px(78, s), Px(25, s));
             Place(_cmbBitrate, _rcExport.X + Px(372, s), _rcExport.Y + Px(26, s), Px(72, s), Px(25, s));
+            Hit("selBitrate", _rcExport.X + Px(288, s), _rcExport.Y + Px(26, s), Px(150, s), Px(25, s));
             Place(_txtName, _rcExport.X + Px(12, s), _rcExport.Y + Px(58, s), ew - Px(110, s), Px(23, s));
             Hit("openDir", _rcExport.Right - Px(12, s) - Px(80, s), _rcExport.Y + Px(57, s), Px(80, s), Px(25, s));
             Hit("export", _rcExport.Right - Px(12, s) - Px(124, s), _rcExport.Y + Px(90, s), Px(124, s), Px(32, s));
@@ -403,6 +441,51 @@ namespace MediaAudioExtractor
         {
             Rectangle r = new Rectangle(x, y, Math.Max(1, w), Math.Max(1, h));
             if (c.Bounds != r) { c.Bounds = r; }
+        }
+
+        /// <summary>把摇杆盖到 NumericUpDown 的箭头子控件上（位置取自实际子控件边界）。</summary>
+        private void PlaceRocker(KxRocker rocker, NumericUpDown num, float s)
+        {
+            SyncRocker(num, rocker, s);
+        }
+
+        /// <summary>NumericUpDown 在创建句柄/改边框/改尺寸时会重置原生箭头；随时把它藏起并对齐摇杆。</summary>
+        private void AttachRocker(NumericUpDown num, KxRocker rocker)
+        {
+            EventHandler sync = delegate { SyncRocker(num, rocker, _layoutScale); };
+            num.HandleCreated += sync;
+            num.Layout += delegate(object s, LayoutEventArgs e) { SyncRocker(num, rocker, _layoutScale); };
+            num.SizeChanged += sync;
+            num.EnabledChanged += sync;
+            num.VisibleChanged += sync;
+            SyncRocker(num, rocker, _layoutScale);
+        }
+
+        private void SyncRocker(NumericUpDown num, KxRocker rocker, float s)
+        {
+            if (num == null || rocker == null) { return; }
+            Rectangle sb = Rectangle.Empty;
+            foreach (Control c in num.Controls)
+            {
+                if (c is TextBox || c is KxRocker) { continue; }
+                if (c.Width > 0 && c.Height > 0)
+                {
+                    // 隐藏系统上下箭头：摇杆是唯一绘制者，避免原生白边与字体重叠
+                    c.Visible = false;
+                    sb = c.Bounds;
+                    break;
+                }
+            }
+            if (sb.Width < 4 || sb.Height < 4)
+            {
+                int w = Px(16, s <= 0 ? 1f : s);
+                sb = new Rectangle(Math.Max(0, num.ClientSize.Width - w), 0, w, Math.Max(1, num.ClientSize.Height));
+            }
+            // 子控件坐标相对 NumericUpDown 本身
+            sb = new Rectangle(sb.X, sb.Y, Math.Min(sb.Width, num.Width - sb.X),
+                               Math.Max(1, Math.Min(sb.Height, num.Height - sb.Y)));
+            if (rocker.Bounds != sb) { rocker.Bounds = sb; }
+            if (rocker.Enabled != num.Enabled) { rocker.Enabled = num.Enabled; }
         }
 
         private void Hit(string id, int x, int y, int w, int h)
@@ -510,9 +593,13 @@ namespace MediaAudioExtractor
 
         private void PaintDynamic(Graphics g)
         {
+            // ---- 输入控件嵌框（子控件覆盖内区，只露出一圈 LCD 切边） ----
+            DrawInputWells(g);
+
             // ---- 显示窗文字 ----
             DrawSourceDisplay(g);
             DrawTimeText(g);
+            DrawLogScroll(g);
             DrawProgress(g);
             DrawTrimCaption(g);
 
@@ -525,6 +612,7 @@ namespace MediaAudioExtractor
             }
             KxPaint.Key(g, R("cancel"), "取消", KxKeyKind.Plastic, _cancelEnabled, false, _pressed == "cancel");
             KxPaint.Key(g, R("browse"), "浏览…", KxKeyKind.Plastic, _txtOut.Enabled, false, _pressed == "browse");
+            KxPaint.Selector(g, R("selQuality"), _cmbQuality.Text, "", _cmbQuality.Enabled);
 
             // ---- SHAPING ----
             KxPaint.Toggle(g, R("lowcut"), _chkLowCut.Checked, _chkLowCut.Enabled, "低切 80Hz");
@@ -536,8 +624,8 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, R("tabChart"), "CHART", KxKeyKind.Plastic, true, _tabChart, _pressed == "tabChart");
             KxPaint.Key(g, R("markStart"), "起点=播放头", KxKeyKind.Plastic, _markStartEnabled, false, _pressed == "markStart");
             KxPaint.Key(g, R("markEnd"), "终点=播放头", KxKeyKind.Plastic, _markEndEnabled, false, _pressed == "markEnd");
-            KxPaint.Key(g, R("zoomOut"), "－", KxKeyKind.Plastic, true, false, _pressed == "zoomOut");
-            KxPaint.Key(g, R("zoomIn"), "＋", KxKeyKind.Plastic, true, false, _pressed == "zoomIn");
+            KxPaint.Key(g, R("zoomOut"), "缩小", KxKeyKind.Plastic, true, false, _pressed == "zoomOut");
+            KxPaint.Key(g, R("zoomIn"), "放大", KxKeyKind.Plastic, true, false, _pressed == "zoomIn");
             KxPaint.Key(g, R("fitAll"), "全览", KxKeyKind.Plastic, true, false, _pressed == "fitAll");
             KxPaint.Key(g, R("selectAll"), "全选", KxKeyKind.Plastic, _selectAllEnabled, false, _pressed == "selectAll");
             KxPaint.Key(g, R("focusSel"), "聚焦选区", KxKeyKind.Plastic, true, false, _pressed == "focusSel");
@@ -550,6 +638,11 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, R("fwd"), "1s ▶", KxKeyKind.Plastic, _wave.HasAudio, false, _pressed == "fwd");
             KxPaint.Key(g, R("audition"), "试听", KxKeyKind.Plastic, _auditionEnabled, false, _pressed == "audition");
             KxPaint.Knob(g, R("knobScrub"), "SCRUB", _knobScrubValue, _wave.HasAudio);
+            KeyCaption(g, R("rew"), "REW");
+            KeyCaption(g, R("play"), "PLAY");
+            KeyCaption(g, R("stop"), "STOP");
+            KeyCaption(g, R("fwd"), "FWD");
+            KeyCaption(g, R("audition"), "AUDITION");
 
             // ---- 导出行 ----
             for (int i = 0; i < AudioFormats.All.Length; i++)
@@ -558,13 +651,14 @@ namespace MediaAudioExtractor
                 KxPaint.Key(g, R("fmt" + i), AudioFormats.All[i].Id.ToUpperInvariant(),
                     KxKeyKind.Segment, _fmtKeysEnabled, active, _pressed == "fmt" + i);
             }
+            KxPaint.Selector(g, R("selBitrate"), _cmbBitrate.Text, "BITRATE", _cmbBitrate.Enabled);
             KxPaint.Key(g, R("openDir"), "打开文件夹", KxKeyKind.Plastic, true, false, _pressed == "openDir");
             KxPaint.Key(g, R("export"), "⤓ 导出选区", KxKeyKind.Red, _exportEnabled, false, _pressed == "export");
 
             // ---- MONITOR ----
             KxPaint.Vu(g, _rcVuL, "L", _vuLShown);
             KxPaint.Vu(g, _rcVuR, "R", _vuRShown);
-            KxPaint.Knob(g, R("knobMonitor"), "MONITOR LEVEL", _knobMonitorValue, true);
+            KxPaint.Knob(g, R("knobMonitor"), "MONITOR LEVEL", _knobMonitorValue, true, true);
             KxPaint.Lamp(g, R("lampPhones"), _lampPhonesOn, Kx9.Lamp, "PHONES");
             float s = _layoutScale;
             KxPaint.Lamp(g, new Rectangle(_rcMonitor.X + Px(104, s), _rcMonitor.Y + Px(536, s), Px(64, s), Px(40, s)),
@@ -587,6 +681,18 @@ namespace MediaAudioExtractor
             }
         }
 
+        private void DrawInputWells(Graphics g)
+        {
+            if (_txtUrl != null && _txtUrl.Visible) { KxPaint.InputWell(g, _txtUrl.Bounds, _txtUrl.Enabled); }
+            if (_txtOut != null && _txtOut.Visible) { KxPaint.InputWell(g, _txtOut.Bounds, _txtOut.Enabled); }
+            if (_txtName != null && _txtName.Visible) { KxPaint.InputWell(g, _txtName.Bounds, _txtName.Enabled); }
+            if (_numFadeIn != null && _numFadeIn.Visible) { KxPaint.InputWell(g, _numFadeIn.Bounds, _numFadeIn.Enabled); }
+            if (_numFadeOut != null && _numFadeOut.Visible) { KxPaint.InputWell(g, _numFadeOut.Bounds, _numFadeOut.Enabled); }
+            if (_numGain != null && _numGain.Visible) { KxPaint.InputWell(g, _numGain.Bounds, _numGain.Enabled); }
+            if (_numStart != null && _numStart.Visible) { KxPaint.InputWell(g, _numStart.Bounds, _numStart.Enabled); }
+            if (_numEnd != null && _numEnd.Visible) { KxPaint.InputWell(g, _numEnd.Bounds, _numEnd.Enabled); }
+        }
+
         private void EnsureLayers()
         {
             if (_caseLayer != null && _contentLayer != null && _staticSize == ClientSize) { return; }
@@ -604,19 +710,19 @@ namespace MediaAudioExtractor
             {
                 float s = _layoutScale;
                 System.Diagnostics.Stopwatch step = _profiling ? System.Diagnostics.Stopwatch.StartNew() : null;
-                KxPaint.Panel(g, _rcSource, "01 SOURCE · 来源", "INPUT");
+                KxPaint.Panel(g, _rcSource, "01 SOURCE", "来源", "INPUT");
                 ProfStep("panel source", step);
-                KxPaint.Panel(g, _rcShaping, "02 SHAPING · 处理", "SIGNAL");
+                KxPaint.Panel(g, _rcShaping, "02 SHAPING", "处理", "SIGNAL");
                 ProfStep("panel shaping", step);
-                KxPaint.Panel(g, _rcPatch, "03 PATCH · 状态", "LINE OUT");
+                KxPaint.Panel(g, _rcPatch, "03 PATCH", "状态", "LINE OUT");
                 ProfStep("panel patch", step);
-                KxPaint.Panel(g, _rcWavePanel, "", "");
+                KxPaint.Panel(g, _rcWavePanel, "", "", "");
                 ProfStep("panel wave", step);
-                KxPaint.Panel(g, _rcTransport, "", "");
+                KxPaint.Panel(g, _rcTransport, "", "", "");
                 ProfStep("panel transport", step);
-                KxPaint.Panel(g, _rcExport, "EXPORT · 导出", "MASTER");
+                KxPaint.Panel(g, _rcExport, "EXPORT", "导出", "MASTER");
                 ProfStep("panel export", step);
-                KxPaint.Panel(g, _rcMonitor, "04 MONITOR · 监听", "OUT");
+                KxPaint.Panel(g, _rcMonitor, "04 MONITOR", "监听", "OUT");
                 ProfStep("panel monitor", step);
 
                 KxPaint.Display(g, _rcSrcDisplay);
@@ -633,11 +739,21 @@ namespace MediaAudioExtractor
                 ProfStep("plates", step);
                 KxPaint.Grille(g, _rcGrille);
                 ProfStep("grille", step);
+                int gapY = _rcMonitor.Y + Px(584, s);
+                int gapBottom = _rcMonitorPlate.Y - Px(12, s);
+                int gapH = gapBottom - gapY;
+                if (gapH >= 64)
+                {
+                    int pw = Math.Min(_rcMonitor.Width - Px(56, s), Px(216, s));
+                    int ph = Math.Min(gapH, Px(92, s));
+                    KxPaint.ResponsePlate(g, new Rectangle(_rcMonitor.X + (_rcMonitor.Width - pw) / 2,
+                        gapY + (gapH - ph) / 2, pw, ph));
+                }
 
                 // 静态说明文字
                 Caption(g, "音质", _rcSource.X + Px(10, s), _rcSource.Y + Px(176, s));
                 Caption(g, "支持 mp3 / m4a / wav / flac / opus / mp4 等",
-                    _rcSource.X + Px(10, s), _rcSource.Y + Px(250, s), Px(300, s));
+                    _rcSource.X + Px(18, s), _rcSource.Y + Px(248, s), Px(290, s));
                 Caption(g, "淡入", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(28, s));
                 Caption(g, "秒", _rcShaping.X + Px(112, s), _rcShaping.Y + Px(28, s));
                 Caption(g, "淡出", _rcShaping.X + Px(136, s), _rcShaping.Y + Px(28, s));
@@ -679,6 +795,14 @@ namespace MediaAudioExtractor
         private static void CenterCaption(Graphics g, string text, Rectangle r)
         {
             Kx9.CenterText(g, text, Kx9.Stencil8, Kx9.PanelText, r);
+        }
+
+        /// <summary>传输键下方的钢印功能标签。</summary>
+        private static void KeyCaption(Graphics g, Rectangle key, string text)
+        {
+            if (key == Rectangle.Empty) { return; }
+            Kx9.CenterText(g, text, Kx9.Stencil8, Color.FromArgb(96, 94, 70),
+                new Rectangle(key.X, key.Bottom + 1, key.Width, 13));
         }
 
         private void DrawSourceDisplay(Graphics g)
@@ -739,8 +863,94 @@ namespace MediaAudioExtractor
             }
         }
 
+        private const int EM_GETFIRSTVISIBLELINE = 0x00CE;
+        private const int EM_LINESCROLL = 0x00B6;
+
+        /// <summary>日志框右侧自绘滚动条：轨道 + 滑块（位置由 TextBox 首可见行计算）。</summary>
+        private void DrawLogScroll(Graphics g)
+        {
+            if (_txtLog == null || !_txtLog.Visible) { return; }
+            Rectangle track = _rcLogScroll;
+            if (track.Width < 4 || track.Height < 8) { return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(44, 50, 36)))
+            {
+                Kx9.FillRound(g, track, 3, tb);
+            }
+            using (Pen tp = new Pen(Color.FromArgb(92, 86, 62)))
+            {
+                Kx9.DrawRound(g, track, 3, tp);
+            }
+            int first = 0;
+            try { first = (int)SendMessage(_txtLog.Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero); }
+            catch (Exception) { }
+            string[] lines = null;
+            try { lines = _txtLog.Lines; }
+            catch (Exception) { }
+            int total = lines == null ? 0 : lines.Length;
+            int lineH = Math.Max(1, _txtLog.Font.Height);
+            int visible = Math.Max(1, _txtLog.ClientSize.Height / lineH);
+            int maxFirst = Math.Max(0, total - visible);
+            if (first < 0) { first = 0; }
+            if (first > maxFirst) { first = maxFirst; }
+            int innerH = track.Height - 4;
+            int thumbH = maxFirst <= 0 ? Math.Min(innerH, 12)
+                        : Math.Max(12, (int)Math.Round(innerH * (visible / (double)total)));
+            if (thumbH > innerH) { thumbH = innerH; }
+            int thumbY = track.Y + 2;
+            if (maxFirst > 0)
+            {
+                thumbY += (int)Math.Round((innerH - thumbH) * (first / (double)maxFirst));
+            }
+            Rectangle thumb = new Rectangle(track.X + 2, thumbY, Math.Max(2, track.Width - 4), thumbH);
+            bool active = _logDragging || _hover == "logScroll";
+            Color tc = maxFirst <= 0 ? Color.FromArgb(96, 100, 76)
+                     : active ? Kx9.Amber : Color.FromArgb(154, 158, 114);
+            using (SolidBrush sb = new SolidBrush(tc))
+            {
+                Kx9.FillRound(g, thumb, 2, sb);
+            }
+            using (Pen th = new Pen(Color.FromArgb(maxFirst <= 0 ? 40 : 120, 246, 240, 196)))
+            {
+                g.DrawLine(th, thumb.X + 1, thumb.Y + 1, thumb.Right - 2, thumb.Y + 1);
+            }
+        }
+
+        /// <summary>把日志滚到鼠标所在的纵向比例（y 为画布虚拟坐标）。</summary>
+        private void ScrollLogToPoint(int y)
+        {
+            if (_txtLog == null || !_txtLog.Visible || _rcLogScroll.Height < 8) { return; }
+            string[] lines = null;
+            try { lines = _txtLog.Lines; }
+            catch (Exception) { }
+            int total = lines == null ? 0 : lines.Length;
+            int lineH = Math.Max(1, _txtLog.Font.Height);
+            int visible = Math.Max(1, _txtLog.ClientSize.Height / lineH);
+            int maxFirst = Math.Max(0, total - visible);
+            if (maxFirst <= 0) { return; }
+            int innerH = _rcLogScroll.Height - 4;
+            int thumbH = Math.Max(12, (int)Math.Round(innerH * (visible / (double)total)));
+            if (thumbH > innerH) { thumbH = innerH; }
+            int span = Math.Max(1, innerH - thumbH);
+            int off = y - (_rcLogScroll.Y + 2) - thumbH / 2;
+            double ratio = off / (double)span;
+            if (ratio < 0) { ratio = 0; }
+            if (ratio > 1) { ratio = 1; }
+            int target = (int)Math.Round(ratio * maxFirst);
+            int cur = 0;
+            try { cur = (int)SendMessage(_txtLog.Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero); }
+            catch (Exception) { }
+            int delta = target - cur;
+            if (delta == 0) { return; }
+            try { SendMessage(_txtLog.Handle, EM_LINESCROLL, IntPtr.Zero, (IntPtr)delta); }
+            catch (Exception) { }
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
         private void DrawProgress(Graphics g)
         {
+            // 空闲时不画空的进度槽（避免看着像另一个输入框）；下载/解码或完成后才显示
+            if (!_progressMarquee && _progress <= 0) { return; }
             float s = _layoutScale;
             Rectangle r = new Rectangle(_rcSource.X + Px(10, s), _rcSource.Y + Px(230, s),
                                         _rcSource.Width - Px(20, s), Px(16, s));
@@ -763,11 +973,13 @@ namespace MediaAudioExtractor
         private void DrawTrimCaption(Graphics g)
         {
             float s = _layoutScale;
-            Rectangle od = R("openDir");
-            int x = od.Right + Px(6, s);
-            int w = _rcExport.Right - Px(12, s) - x;
-            TextRenderer.DrawText(g, _selLenText, Kx9.Ui8, new Rectangle(x, _rcExport.Y + Px(60, s), Math.Max(40, w), 20),
-                Color.FromArgb(112, 108, 82), TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            // 选区时长放在导出行第一行右端（比特率选择器之后），不越过面板边界
+            Rectangle sl = new Rectangle(_rcExport.X + Px(446, s), _rcExport.Y + Px(31, s),
+                Math.Max(40, _rcExport.Width - Px(458, s)), Px(18, s));
+            TextRenderer.DrawText(g, _selLenText, Kx9.Ui8, sl,
+                Color.FromArgb(104, 100, 74),
+                TextFormatFlags.NoPrefix | TextFormatFlags.Right | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis);
             Rectangle ex = R("export");
             TextRenderer.DrawText(g, _exportStatus, Kx9.Ui8,
                 new Rectangle(_rcExport.X + Px(12, s), _rcExport.Y + Px(94, s),
@@ -822,6 +1034,13 @@ namespace MediaAudioExtractor
                 return;
             }
             string id = HitId(e.Location);
+            if (id == "logScroll")
+            {
+                _logDragging = true;
+                ScrollLogToPoint(e.Location.Y - _canvas.AutoScrollPosition.Y);
+                _canvas.Invalidate();
+                return;
+            }
             if (id != null)
             {
                 _pressed = id;
@@ -841,6 +1060,12 @@ namespace MediaAudioExtractor
 
         internal void CanvasMouseMove(MouseEventArgs e)
         {
+            if (_logDragging)
+            {
+                ScrollLogToPoint(e.Location.Y - _canvas.AutoScrollPosition.Y);
+                _canvas.Invalidate();
+                return;
+            }
             if (_dragging != null)
             {
                 double v = _dragValue0 + (_dragStart.Y - e.Y) / 120.0;
@@ -871,6 +1096,12 @@ namespace MediaAudioExtractor
 
         internal void CanvasMouseUp(MouseEventArgs e)
         {
+            if (_logDragging)
+            {
+                _logDragging = false;
+                _canvas.Invalidate();
+                return;
+            }
             if (_dragging != null)
             {
                 if (_dragging == "knobScrub" && _wave.Duration > 0)
@@ -890,6 +1121,7 @@ namespace MediaAudioExtractor
         internal void CanvasMouseLeave()
         {
             _hover = null;
+            _logDragging = false;
             if (_pressed != null || _dragging != null)
             {
                 _pressed = null;
@@ -903,6 +1135,8 @@ namespace MediaAudioExtractor
             if (id == "winMin") { WindowState = FormWindowState.Minimized; return; }
             if (id == "winClose") { Close(); return; }
             if (id == "help") { _helpMode = !_helpMode; _canvas.Invalidate(); return; }
+            if (id == "selQuality") { CycleCombo(_cmbQuality); return; }
+            if (id == "selBitrate") { CycleCombo(_cmbBitrate); return; }
             if (id == "tabWave") { SetWaveTab(false); return; }
             if (id == "tabChart") { SetWaveTab(true); return; }
             if (id.StartsWith("fmt", StringComparison.Ordinal))
@@ -949,6 +1183,14 @@ namespace MediaAudioExtractor
         {
             _tabChart = chart;
             if (_wave != null) { _wave.ChartMode = chart; _wave.Invalidate(); }
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        /// <summary>画布选择器：单击循环切换隐藏 ComboBox 的选项（状态与既有逻辑共用）。</summary>
+        private void CycleCombo(ComboBox cb)
+        {
+            if (cb == null || !cb.Enabled || cb.Items.Count == 0) { return; }
+            cb.SelectedIndex = (cb.SelectedIndex + 1) % cb.Items.Count;
             if (_canvas != null) { _canvas.Invalidate(); }
         }
 
