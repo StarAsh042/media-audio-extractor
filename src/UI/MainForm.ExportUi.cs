@@ -80,6 +80,126 @@ namespace MediaAudioExtractor
         private void OnExportOptionChanged(object sender, EventArgs e)
         {
             if (_session != null) { UpdateSelectionLabels(); }
+            ApplyPreviewFilter(false);
+            UpdateFxPreview();
+        }
+
+        // ---------------- 效果预览（波形叠加 + 试听滤镜） ----------------
+
+        /// <summary>效果预览开关：波形叠加处理后包络，并让试听套用同一滤镜链。</summary>
+        private void ToggleFxPreview()
+        {
+            _fxPreview = !_fxPreview;
+            bool wasOpen = _player != null && _player.IsOpen;
+            if (_player != null && (_player.IsPlaying || _player.IsPaused)) { StopPlayback(); }
+            ApplyPreviewFilter(false);
+            if (wasOpen && _session != null)
+            {
+                string err = _player.Open(_session.PlaybackPath, _session.Duration);
+                _playerReady = err == null;
+                if (err != null) { SetDownStatus("⚠ 试听不可用：" + err); }
+                RefreshUiState();
+            }
+            UpdateFxPreview();
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        /// <summary>
+        /// 把当前滤镜链同步给试听播放器。range = true 时按选区时长补上淡入淡出
+        /// （试听选区与导出完全一致）；普通播放只预览低切 / 增益 / 响度。
+        /// </summary>
+        private void ApplyPreviewFilter(bool range)
+        {
+            if (_player == null) { return; }
+            if (!_fxPreview) { _player.PreviewFilter = null; return; }
+            ExportOptions o = ReadExportOptions();
+            double clip = range && _wave.SelEnd > _wave.SelStart ? _wave.SelEnd - _wave.SelStart : 0;
+            _player.PreviewFilter = FfmpegArgs.BuildFilterChain(o, clip);
+        }
+
+        /// <summary>
+        /// 按当前滤镜把包络缩放（增益 / 响度）并叠上选区内的淡入淡出，
+        /// 交给波形控件与原始包络叠加显示。响度标准化为估计电平（预览用）。
+        /// </summary>
+        private void UpdateFxPreview()
+        {
+            if (_wave == null) { return; }
+            float[] src = _wave.Peaks;
+            if (!_fxPreview || src == null || src.Length == 0 || _wave.Duration <= 0)
+            {
+                _wave.FxPreview = false;
+                _wave.FxPeaks = null;
+                _wave.Invalidate();
+                return;
+            }
+            ExportOptions o = ReadExportOptions();
+            double gain = Math.Pow(10.0, o.GainDb / 20.0);
+            double loud = LoudnormPreviewGain(o);
+            double a = _wave.SelStart, b = _wave.SelEnd;
+            bool hasSel = b > a;
+            double ps = _wave.PeakStart, pe = _wave.PeakEnd;
+            if (pe <= ps) { pe = ps + 1; }
+            float[] fx = new float[src.Length];
+            for (int i = 0; i < src.Length; i++)
+            {
+                double t = ps + (i + 0.5) / src.Length * (pe - ps);
+                double fade = 1.0;
+                if (hasSel)
+                {
+                    if (o.FadeInSec > 1e-9 && t >= a && t < a + o.FadeInSec)
+                    {
+                        fade = Math.Min(fade, (t - a) / o.FadeInSec);
+                    }
+                    if (o.FadeOutSec > 1e-9 && t > b - o.FadeOutSec && t <= b)
+                    {
+                        fade = Math.Min(fade, (b - t) / o.FadeOutSec);
+                    }
+                }
+                double v = src[i] * gain * loud * fade;
+                if (v < 0) { v = 0; }
+                if (v > 1) { v = 1; }
+                fx[i] = (float)v;
+            }
+            _wave.FxPeaks = fx;
+            _wave.FxPreview = true;
+            _wave.Invalidate();
+        }
+
+        /// <summary>
+        /// 响度标准化的预览增益：由选区（无选区则整段）包络估计 RMS，
+        /// 折算到 -16 LUFS 附近的静态增益并限幅 ±18 dB。
+        /// 真实导出是单遍动态 loudnorm，预览只求「量级接近」。
+        /// </summary>
+        private double LoudnormPreviewGain(ExportOptions o)
+        {
+            if (!o.Loudnorm || _wave == null) { return 1.0; }
+            float[] pk = _wave.Peaks;
+            if (pk == null || pk.Length == 0) { return 1.0; }
+            double ps = _wave.PeakStart, pe = _wave.PeakEnd;
+            if (pe <= ps) { pe = ps + 1; }
+            double a = Math.Min(_wave.SelStart, _wave.SelEnd);
+            double b = Math.Max(_wave.SelStart, _wave.SelEnd);
+            if (b - a < 0.05) { a = ps; b = pe; }
+            if (a < ps) { a = ps; }
+            if (b > pe) { b = pe; }
+            double sum = 0;
+            int cnt = 0;
+            for (int i = 0; i < pk.Length; i++)
+            {
+                double t = ps + (i + 0.5) / pk.Length * (pe - ps);
+                if (t < a || t > b) { continue; }
+                double v = pk[i];
+                sum += v * v;
+                cnt++;
+            }
+            if (cnt == 0) { return 1.0; }
+            // 峰值包络 → 近似 RMS（音乐典型波峰因数约 10 dB），再当作 LUFS 估计
+            double rms = Math.Max(Math.Sqrt(sum / cnt) * 0.32, 1e-4);
+            double lufs = 20.0 * Math.Log10(rms) - 0.5;
+            double gainDb = -16.0 - lufs;
+            if (gainDb < -18.0) { gainDb = -18.0; }
+            if (gainDb > 18.0) { gainDb = 18.0; }
+            return Math.Pow(10.0, gainDb / 20.0);
         }
 
         // ---------------- 第 3 步：导出 ----------------

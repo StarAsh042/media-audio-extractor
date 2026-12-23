@@ -51,6 +51,7 @@ namespace MediaAudioExtractor
         private bool _downloadEnabled, _cancelEnabled, _playEnabled, _stopEnabled, _auditionEnabled;
         private bool _markStartEnabled, _markEndEnabled, _selectAllEnabled, _exportEnabled, _fmtKeysEnabled;
         private bool _tabChart;
+        private bool _fxPreview;   // 效果预览：波形叠加处理后包络，试听套用滤镜链
         private string _srcTitle = "NO SOURCE";
         private string _srcMeta = "粘贴网址或选择/拖入文件";
         private string _srcRight = "STANDBY";
@@ -355,6 +356,7 @@ namespace MediaAudioExtractor
             Hit("zoomOut", _rcWavePanel.X + Px(204, s), rowB, Px(60, s), Px(28, s));
             Hit("zoomIn", _rcWavePanel.X + Px(268, s), rowB, Px(60, s), Px(28, s));
             Hit("fitAll", _rcWavePanel.X + Px(332, s), rowB, Px(60, s), Px(28, s));
+            Hit("fxPreview", _rcWavePanel.X + Px(396, s), rowB, Px(92, s), Px(28, s));
 
             // ---------- 中列：传输排 ----------
             int ty = _rcTransport.Y + Px(22, s);
@@ -683,6 +685,7 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, R("zoomOut"), "缩小", KxKeyKind.Plastic, true, false, _pressed == "zoomOut");
             KxPaint.Key(g, R("zoomIn"), "放大", KxKeyKind.Plastic, true, false, _pressed == "zoomIn");
             KxPaint.Key(g, R("fitAll"), "全览", KxKeyKind.Plastic, true, false, _pressed == "fitAll");
+            KxPaint.Key(g, R("fxPreview"), "效果预览", KxKeyKind.Segment, true, _fxPreview, _pressed == "fxPreview");
             KxPaint.Key(g, R("selectAll"), "全选", KxKeyKind.Plastic, _selectAllEnabled, false, _pressed == "selectAll");
             KxPaint.Key(g, R("focusSel"), "聚焦选区", KxKeyKind.Plastic, true, false, _pressed == "focusSel");
             KxPaint.Key(g, R("goStart"), "回到开头", KxKeyKind.Plastic, true, false, _pressed == "goStart");
@@ -1278,6 +1281,8 @@ namespace MediaAudioExtractor
                 case "tabWave":
                 case "tabChart":
                     return KeySoundKind.Segment;
+                case "fxPreview":
+                    return KeySoundKind.Toggle;
                 case "lowcut":
                     return _chkLowCut != null && _chkLowCut.Enabled ? KeySoundKind.Toggle : (KeySoundKind?)null;
                 case "loudnorm":
@@ -1313,6 +1318,7 @@ namespace MediaAudioExtractor
             if (id == "selBitrate") { CycleCombo(_cmbBitrate); return; }
             if (id == "tabWave") { SetWaveTab(false); return; }
             if (id == "tabChart") { SetWaveTab(true); return; }
+            if (id == "fxPreview") { ToggleFxPreview(); return; }
             if (id.StartsWith("fmt", StringComparison.Ordinal))
             {
                 int idx;

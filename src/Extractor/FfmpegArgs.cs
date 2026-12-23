@@ -25,6 +25,41 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
+        /// 滤镜链（不含引号）：低切 → 增益 → 响度标准化 → 淡入 → 淡出。
+        /// clipDuration &gt; 0 时淡出按片段时长定位；试听 / 导出共用同一条链。
+        /// 没有任何滤镜时返回 null。
+        /// </summary>
+        public static string BuildFilterChain(ExportOptions opts, double clipDuration)
+        {
+            if (opts == null) { return null; }
+            List<string> chain = new List<string>();
+            if (opts.LowCut)
+            {
+                chain.Add("highpass=f=" + ExportOptions.LowCutHz);
+            }
+            if (Math.Abs(opts.GainDb) > 1e-9)
+            {
+                chain.Add("volume=" + Fmt.Num(opts.GainDb) + "dB");
+            }
+            if (opts.Loudnorm)
+            {
+                chain.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+            }
+            if (opts.FadeInSec > 1e-9)
+            {
+                chain.Add("afade=t=in:st=0:d=" + Fmt.Num(opts.FadeInSec));
+            }
+            if (opts.FadeOutSec > 1e-9 && clipDuration > 0)
+            {
+                double st = clipDuration - opts.FadeOutSec;
+                if (st < 0) { st = 0; }
+                st = Math.Round(st, 3, MidpointRounding.AwayFromZero);
+                chain.Add("afade=t=out:st=" + Fmt.Num(st) + ":d=" + Fmt.Num(opts.FadeOutSec));
+            }
+            return chain.Count == 0 ? null : string.Join(",", chain.ToArray());
+        }
+
+        /// <summary>
         /// 组装 ffmpeg 参数：
         /// 输入裁剪 -ss/-t → 滤镜链 highpass → volume → loudnorm → afade(in) → afade(out) →
         /// 编码参数（mp3/m4a/wav/flac/opus）→ loudnorm 时统一 -ar 48000。
@@ -48,33 +83,10 @@ namespace MediaAudioExtractor
             if (t.HasValue) { sb.Append("-t ").Append(Fmt.Num(t.Value)).Append(' '); }
             sb.Append("-i ").Append(CmdLine.Quote(src)).Append(" -vn ");
 
-            List<string> chain = new List<string>();
-            if (opts.LowCut)
+            string chain = BuildFilterChain(opts, clipDuration);
+            if (chain != null)
             {
-                chain.Add("highpass=f=" + ExportOptions.LowCutHz);
-            }
-            if (Math.Abs(opts.GainDb) > 1e-9)
-            {
-                chain.Add("volume=" + Fmt.Num(opts.GainDb) + "dB");
-            }
-            if (opts.Loudnorm)
-            {
-                chain.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
-            }
-            if (opts.FadeInSec > 1e-9)
-            {
-                chain.Add("afade=t=in:st=0:d=" + Fmt.Num(opts.FadeInSec));
-            }
-            if (opts.FadeOutSec > 1e-9)
-            {
-                double st = clipDuration - opts.FadeOutSec;
-                if (st < 0) { st = 0; }
-                st = Math.Round(st, 3, MidpointRounding.AwayFromZero);
-                chain.Add("afade=t=out:st=" + Fmt.Num(st) + ":d=" + Fmt.Num(opts.FadeOutSec));
-            }
-            if (chain.Count > 0)
-            {
-                sb.Append("-af ").Append(CmdLine.Quote(string.Join(",", chain.ToArray()))).Append(' ');
+                sb.Append("-af ").Append(CmdLine.Quote(chain)).Append(' ');
             }
 
             if (fmt.Id == "mp3")

@@ -29,11 +29,13 @@ namespace MediaAudioExtractor
         {
             Close();
             bool wav = path != null && path.ToLowerInvariant().EndsWith(".wav");
-            if (wav)
+            // 效果预览时必须走 waveOut（MCI 无法套滤镜），WAV 也一样
+            if (wav && string.IsNullOrEmpty(PreviewFilter))
             {
                 string e = _mci.Open(path);
                 if (e == null) { _active = _mci; ApplyVolume(); return null; }
             }
+            _wave.AudioFilter = PreviewFilter;
             string err = _wave.Open(path, durationHint);
             if (err == null) { _active = _wave; ApplyVolume(); return null; }
             if (!wav)
@@ -43,6 +45,23 @@ namespace MediaAudioExtractor
             }
             return err;
         }
+
+        /// <summary>
+        /// 试听滤镜链（效果预览）：非空时强制走 waveOut 并在每次起播时套用。
+        /// 只影响试听，不改变播放位置映射（滤镜不改变时长）。
+        /// </summary>
+        public string PreviewFilter
+        {
+            get { return _previewFilter; }
+            set
+            {
+                string v = value;
+                if (!string.IsNullOrEmpty(v) && v.Trim().Length == 0) { v = null; }
+                _previewFilter = string.IsNullOrEmpty(v) ? null : v;
+                _wave.AudioFilter = _previewFilter;
+            }
+        }
+        private string _previewFilter;
 
         public void PlayFrom(double ms) { if (_active != null) { _active.PlayFrom(ms); } }
         public void PlayRange(double a, double b) { if (_active != null) { _active.PlayRange(a, b); } }
