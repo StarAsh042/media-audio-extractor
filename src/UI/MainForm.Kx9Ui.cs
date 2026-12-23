@@ -93,7 +93,7 @@ namespace MediaAudioExtractor
         private void BuildUi()
         {
             SuspendLayout();
-            Text = "KX-9 视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
+            Text = "视频音频提取器 v" + Program.AppVersion + "  —  下载整段音频 → 拖动选区试听 → 裁剪保存";
             Font = Kx9.Ui9;
             FormBorderStyle = FormBorderStyle.None;
             ClientSize = new Size(1280, 840);
@@ -806,9 +806,9 @@ namespace MediaAudioExtractor
                 ProfStep("displays", step);
 
                 KxPaint.Plate(g, _rcPatchPlate,
-                    new string[] { "KX-9 FIELD RECORDER", "INPUT +18 DBU · OUTPUT +4 DBU · SER. 07-114" });
+                    new string[] { "FIELD RECORDER", "INPUT +18 DBU · OUTPUT +4 DBU · SER. 07-114" });
                 KxPaint.Plate(g, _rcMonitorPlate,
-                    new string[] { "KX-9 FIELD RADIO CO.", "TYPE R-9 · SER. 07-114 · 24 V DC" });
+                    new string[] { "FIELD RADIO CO.", "TYPE R-9 · SER. 07-114 · 24 V DC" });
                 ProfStep("plates", step);
                 KxPaint.Grille(g, _rcGrille);
                 ProfStep("grille", step);
