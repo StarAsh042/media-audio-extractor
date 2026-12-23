@@ -18,6 +18,8 @@ namespace MediaAudioExtractor
         public bool IsPaused { get { return _active != null && _active.IsPaused; } }
         public double LengthMs { get { return _active == null ? 0 : _active.LengthMs; } }
         public double PositionMs { get { return _active == null ? 0 : _active.PositionMs; } }
+        public double MeterLeft { get { return _active == null ? -1 : _active.MeterLeft; } }
+        public double MeterRight { get { return _active == null ? -1 : _active.MeterRight; } }
         public string LastError { get { return _active == null ? "" : _active.LastError; } }
 
         public string Open(string path) { return Open(path, 0); }

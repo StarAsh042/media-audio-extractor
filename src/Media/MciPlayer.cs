@@ -82,6 +82,10 @@ namespace MediaAudioExtractor
             }
         }
 
+        // MCI 不提供逐声道电平：返回 -1，界面回退到波形包络估算
+        public double MeterLeft { get { return -1; } }
+        public double MeterRight { get { return -1; } }
+
         public bool IsPlaying
         {
             get

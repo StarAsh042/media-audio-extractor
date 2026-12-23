@@ -107,6 +107,8 @@ namespace MediaAudioExtractor
         private volatile bool _eof;
         private volatile bool _failed;
         private volatile int _state;      // PlayState
+        private volatile int _meterL;     // 最近一块 PCM 的左右声道峰值（0..32767）
+        private volatile int _meterR;
         /// <summary>
         /// 每次 Start 自增。喂数线程启动时记下自己的代号，之后每次写缓冲前都核对一次；
         /// 一旦不相等就说明「这次播放已经被新的播放取代」，必须立刻退出，绝不能再去碰
@@ -118,6 +120,8 @@ namespace MediaAudioExtractor
         public bool IsOpen { get { return _path != null; } }
         public double LengthMs { get { return _lengthMs; } }
         public string LastError { get { return _lastError; } }
+        public double MeterLeft { get { return _meterL / 32768.0; } }
+        public double MeterRight { get { return _meterR / 32768.0; } }
         public bool IsPaused { get { return _path != null && (PlayState)_state == PlayState.Paused; } }
 
         public double PositionMs
@@ -337,6 +341,8 @@ namespace MediaAudioExtractor
             _pausedPosMs = 0;
             _pendingSeekMs = -1;
             _rangeEndMs = -1;
+            _meterL = 0;
+            _meterR = 0;
             StopRangeTimer();
 
             // 先杀 ffmpeg：它一停，阻塞在读取上的喂数线程就会立刻返回
@@ -569,6 +575,21 @@ namespace MediaAudioExtractor
                 if (_stop || gen != _generation) { break; }
 
                 Marshal.Copy(data, 0, bufs[i], got);
+
+                // 真正的左右声道电平：直接取这一块立体声 PCM 的逐声道峰值，供 VU 表使用
+                int peakL = 0, peakR = 0;
+                for (int o = 0; o + 3 < got; o += 4)
+                {
+                    short sl = (short)(data[o] | (data[o + 1] << 8));
+                    short sr = (short)(data[o + 2] | (data[o + 3] << 8));
+                    int al = sl < 0 ? -sl : sl;
+                    int ar = sr < 0 ? -sr : sr;
+                    if (al > peakL) { peakL = al; }
+                    if (ar > peakR) { peakR = ar; }
+                }
+                _meterL = peakL;
+                _meterR = peakR;
+
                 WAVEHDR h = (WAVEHDR)Marshal.PtrToStructure(hdrs[i], typeof(WAVEHDR));
                 h.dwBufferLength = (uint)got;
                 // 只能清 WHDR_DONE：WHDR_PREPARED 是 waveOutPrepareHeader 设的，
