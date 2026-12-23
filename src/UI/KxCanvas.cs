@@ -29,7 +29,127 @@ namespace MediaAudioExtractor
         protected override void OnMouseMove(MouseEventArgs e) { _owner.CanvasMouseMove(e); base.OnMouseMove(e); }
         protected override void OnMouseUp(MouseEventArgs e) { _owner.CanvasMouseUp(e); base.OnMouseUp(e); }
         protected override void OnMouseLeave(EventArgs e) { _owner.CanvasMouseLeave(); base.OnMouseLeave(e); }
-        protected override void OnDoubleClick(EventArgs e) { _owner.CanvasDoubleClick(); base.OnDoubleClick(e); }
+    }
+
+    // ------------------------------------------------------------------
+    //  日志框：去掉系统浅色滚动条后，用画布自绘滚动条；
+    //  这里在滚动/滚轮/按键消息之后通知画布刷新滑块位置。
+    // ------------------------------------------------------------------
+    internal sealed class KxLogBox : TextBox
+    {
+        public Action Scrolled;
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (Scrolled == null) { return; }
+            int msg = m.Msg;
+            if (msg == 0x0115 || msg == 0x020A || msg == 0x0100 || msg == 0x0101 || msg == 0x0102 ||
+                msg == 0x00B1 || msg == 0x00B6)
+            {
+                Scrolled();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  数值框右侧的上下微调摇杆：覆盖系统 NumericUpDown 的白色箭头，
+    //  由画布绘制成 LCD 风格；点击上半/下半各步进一次（状态仍走 NumericUpDown）。
+    // ------------------------------------------------------------------
+    internal sealed class KxRocker : Control
+    {
+        private readonly NumericUpDown _target;
+        private int _pressed;   // 0 无，1 上，2 下
+        private bool _hover;
+
+        public KxRocker(NumericUpDown target)
+        {
+            _target = target;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Kx9.Display;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Rectangle rc = ClientRectangle;
+            if (rc.Width < 2 || rc.Height < 4) { return; }
+            bool en = _target != null && _target.Enabled && Enabled;
+            using (SolidBrush bg = new SolidBrush(en ? Kx9.Display : Color.FromArgb(32, 38, 30)))
+            {
+                g.FillRectangle(bg, rc);
+            }
+            using (Pen groove = new Pen(Color.FromArgb(120, 0, 0, 0)))
+            {
+                g.DrawLine(groove, 0, 0, 0, rc.Height - 1);
+            }
+            using (Pen hi = new Pen(Color.FromArgb(44, 220, 228, 180)))
+            {
+                g.DrawLine(hi, 1, 0, 1, rc.Height - 1);
+            }
+            int half = rc.Height / 2;
+            if (_pressed == 1 && en)
+            {
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(64, Kx9.Amber)))
+                {
+                    g.FillRectangle(b, 1, 0, rc.Width - 1, half);
+                }
+            }
+            else if (_pressed == 2 && en)
+            {
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(64, Kx9.Amber)))
+                {
+                    g.FillRectangle(b, 1, half, rc.Width - 1, rc.Height - half);
+                }
+            }
+            int mx = rc.X + rc.Width / 2;
+            int cy = rc.Y + rc.Height / 2;
+            Color topC = !en ? Color.FromArgb(62, 68, 54)
+                        : _pressed == 1 ? Kx9.Amber
+                        : _hover ? Kx9.DisplayText : Color.FromArgb(146, 160, 112);
+            Color botC = !en ? Color.FromArgb(62, 68, 54)
+                        : _pressed == 2 ? Kx9.Amber
+                        : _hover ? Kx9.DisplayText : Color.FromArgb(146, 160, 112);
+            int tri = Math.Max(3, Math.Min(4, rc.Width / 4));
+            using (SolidBrush ab = new SolidBrush(topC))
+            {
+                g.FillPolygon(ab, new Point[] {
+                    new Point(mx - tri, cy - 2), new Point(mx + tri, cy - 2), new Point(mx, cy - 6) });
+            }
+            using (SolidBrush ab = new SolidBrush(botC))
+            {
+                g.FillPolygon(ab, new Point[] {
+                    new Point(mx - tri, cy + 2), new Point(mx + tri, cy + 2), new Point(mx, cy + 6) });
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left || _target == null || !_target.Enabled || !Enabled) { return; }
+            _pressed = e.Y < Height / 2 ? 1 : 2;
+            if (_pressed == 1) { _target.UpButton(); } else { _target.DownButton(); }
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_pressed != 0) { _pressed = 0; Invalidate(); }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            _pressed = 0;
+            Invalidate();
+        }
+        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
     }
 
     // ------------------------------------------------------------------
@@ -142,6 +262,11 @@ namespace MediaAudioExtractor
         // ---------------- 面板 ----------------
         public static void Panel(Graphics g, Rectangle r, string title, string rightNote)
         {
+            Panel(g, r, title, "", rightNote);
+        }
+
+        public static void Panel(Graphics g, Rectangle r, string title, string subtitle, string rightNote)
+        {
             if (r.Width < 8 || r.Height < 8) { return; }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (LinearGradientBrush lb = new LinearGradientBrush(r, Kx9.Frame, Kx9.FrameDark, 90f)) { g.FillRectangle(lb, r); }
@@ -219,6 +344,13 @@ namespace MediaAudioExtractor
             if (title.Length > 0)
             {
                 Kx9.Tracked(g, title, Kx9.Stencil9, Kx9.Stencil, new Point(r.X + 13, r.Y + 5), 1);
+                if (!string.IsNullOrEmpty(subtitle))
+                {
+                    Size ts = TextRenderer.MeasureText(g, title, Kx9.Stencil9);
+                    TextRenderer.DrawText(g, subtitle, Kx9.Ui8,
+                        new Point(r.X + 13 + ts.Width + 5, r.Y + 7), Color.FromArgb(104, 98, 70),
+                        TextFormatFlags.NoPrefix);
+                }
             }
             if (rightNote.Length > 0)
             {
@@ -268,18 +400,60 @@ namespace MediaAudioExtractor
             }
         }
 
+        // ---------------- 输入控件井框：给原生 TextBox / NumericUpDown 一圈 LCD 嵌框 ----------------
+        public static void InputWell(Graphics g, Rectangle controlBounds, bool enabled)
+        {
+            if (controlBounds.Width < 6 || controlBounds.Height < 6) { return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle well = Rectangle.Inflate(controlBounds, 2, 2);
+            using (LinearGradientBrush bez = new LinearGradientBrush(well,
+                       enabled ? Color.FromArgb(198, 192, 156) : Color.FromArgb(170, 164, 132),
+                       enabled ? Color.FromArgb(108, 102, 78) : Color.FromArgb(96, 90, 70), 90f))
+            {
+                Kx9.FillRound(g, well, 3, bez);
+            }
+            using (Pen edge = new Pen(Color.FromArgb(120, 48, 46, 32)))
+            {
+                Kx9.DrawRound(g, well, 3, edge);
+            }
+            Rectangle rim = Rectangle.Inflate(controlBounds, 1, 1);
+            using (Pen rimPen = new Pen(Color.FromArgb(185, 0, 0, 0)))
+            {
+                g.DrawRectangle(rimPen, rim.X, rim.Y, rim.Width - 1, rim.Height - 1);
+            }
+            using (Pen hi = new Pen(Color.FromArgb(64, 236, 230, 196)))
+            {
+                g.DrawLine(hi, well.X + 3, well.Bottom - 1, well.Right - 3, well.Bottom - 1);
+            }
+        }
+
         public static void Lamp(Graphics g, Rectangle r, bool on, Color color, string caption)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int capH = caption.Length > 0 ? 13 : 0;
-            int d = Math.Min(r.Width, r.Height - capH) - 3;
+            int d = Math.Min(r.Width, r.Height - capH) - 9;
             if (d < 3) { d = 3; }
-            Rectangle lr = new Rectangle(r.X + (r.Width - d) / 2, r.Y + 1, d, d);
+            Rectangle lr = new Rectangle(r.X + (r.Width - d) / 2, r.Y + 3, d, d);
+            // 金属灯座圈
+            Rectangle bez = new Rectangle(lr.X - 3, lr.Y - 3, lr.Width + 6, lr.Height + 6);
+            using (LinearGradientBrush bb = new LinearGradientBrush(bez,
+                       Color.FromArgb(126, 122, 94), Color.FromArgb(56, 54, 40), 90f))
+            {
+                g.FillEllipse(bb, bez);
+            }
+            using (Pen bp = new Pen(Color.FromArgb(100, 34, 32, 22)))
+            {
+                g.DrawEllipse(bp, bez);
+            }
+            using (Pen bh = new Pen(Color.FromArgb(92, 206, 200, 166)))
+            {
+                g.DrawArc(bh, bez, 200, 70);
+            }
             if (on)
             {
                 using (SolidBrush glow = new SolidBrush(Color.FromArgb(70, color)))
                 {
-                    g.FillEllipse(glow, lr.X - 3, lr.Y - 3, lr.Width + 6, lr.Height + 6);
+                    g.FillEllipse(glow, lr.X - 2, lr.Y - 2, lr.Width + 4, lr.Height + 4);
                 }
             }
             using (SolidBrush b = new SolidBrush(on ? color : Color.FromArgb(66, 66, 52)))
@@ -360,8 +534,68 @@ namespace MediaAudioExtractor
             Kx9.CenterText(g, text, Kx9.Ui9, textColor, tr);
         }
 
+        // ---------------- 自绘循环选择器（替代系统白底下拉框） ----------------
+        public static void Selector(Graphics g, Rectangle r, string text, string caption, bool enabled)
+        {
+            if (r.Width < 8 || r.Height < 6) { return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle body = new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1);
+            using (LinearGradientBrush lb = new LinearGradientBrush(
+                       new Rectangle(body.X, body.Y, Math.Max(2, body.Width), Math.Max(2, body.Height)),
+                       Color.FromArgb(40, 44, 32), Color.FromArgb(14, 18, 12), 90f))
+            {
+                Kx9.FillRound(g, body, 3, lb);
+            }
+            Rectangle face = new Rectangle(body.X + 1, body.Y + 1, body.Width - 2, body.Height - 2);
+            using (SolidBrush bg = new SolidBrush(enabled ? Kx9.Display : Color.FromArgb(34, 38, 30)))
+            {
+                Kx9.FillRound(g, face, 2, bg);
+            }
+            using (Pen edge = new Pen(Kx9.DisplayEdge))
+            {
+                Kx9.DrawRound(g, face, 2, edge);
+            }
+            using (Pen sh = new Pen(Color.FromArgb(130, 0, 0, 0)))
+            {
+                g.DrawLine(sh, face.X + 2, face.Y + 1, face.Right - 3, face.Y + 1);
+            }
+            // 右侧上下箭头：点击循环切换
+            int arrowW = Math.Min(18, face.Height);
+            Rectangle ar = new Rectangle(face.Right - arrowW, face.Y + 1, arrowW, face.Height - 2);
+            using (Pen groove = new Pen(Color.FromArgb(90, 0, 0, 0)))
+            {
+                g.DrawLine(groove, ar.X, ar.Y + 1, ar.X, ar.Bottom - 2);
+            }
+            int cx = ar.X + ar.Width / 2, cy = ar.Y + ar.Height / 2;
+            Color ac = enabled ? Kx9.DisplayMuted : Color.FromArgb(62, 68, 54);
+            using (SolidBrush ab = new SolidBrush(ac))
+            {
+                g.FillPolygon(ab, new Point[] {
+                    new Point(cx - 4, cy - 2), new Point(cx + 4, cy - 2), new Point(cx, cy - 6) });
+                g.FillPolygon(ab, new Point[] {
+                    new Point(cx - 4, cy + 3), new Point(cx + 4, cy + 3), new Point(cx, cy + 7) });
+            }
+            int capW = 0;
+            if (!string.IsNullOrEmpty(caption))
+            {
+                Size cs = TextRenderer.MeasureText(g, caption, Kx9.Stencil8);
+                capW = cs.Width + 7;
+                TextRenderer.DrawText(g, caption, Kx9.Stencil8,
+                    new Rectangle(face.X + 6, face.Y, cs.Width, face.Height),
+                    enabled ? Kx9.DisplayMuted : Color.FromArgb(74, 80, 62),
+                    TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            }
+            Rectangle tr = new Rectangle(face.X + 6 + capW, face.Y,
+                Math.Max(1, face.Width - 12 - capW - arrowW), face.Height);
+            TextRenderer.DrawText(g, text ?? "", Kx9.Ui9, tr,
+                enabled ? Kx9.DisplayText : Color.FromArgb(92, 98, 78),
+                TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+
         // ---------------- 旋钮 ----------------
-        public static void Knob(Graphics g, Rectangle r, string caption, double value, bool enabled)
+        public static void Knob(Graphics g, Rectangle r, string caption, double value, bool enabled,
+                                bool scaleNumbers = false)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int capH = caption.Length > 0 ? 18 : 0;
@@ -371,7 +605,8 @@ namespace MediaAudioExtractor
             int cx = area.X + area.Width / 2, cy = area.Y + area.Height / 2;
             int radius = side / 2;
 
-            double start = -135, sweep = 270;
+            // 典型旋钮刻度：左下为最小值，顶端为中点，右下为最大值（缺口在正下方）
+            double start = 135, sweep = 270;
             for (int i = 0; i < 11; i++)
             {
                 double ang = (start + sweep * i / 10.0) * Math.PI / 180.0;
@@ -381,6 +616,17 @@ namespace MediaAudioExtractor
                 {
                     g.DrawLine(tp, cx + (int)Math.Round(Math.Cos(ang) * r1), cy + (int)Math.Round(Math.Sin(ang) * r1),
                         cx + (int)Math.Round(Math.Cos(ang) * r2), cy + (int)Math.Round(Math.Sin(ang) * r2));
+                }
+            }
+            if (scaleNumbers)
+            {
+                for (int i = 0; i <= 10; i += 2)
+                {
+                    double ang = (start + sweep * i / 10.0) * Math.PI / 180.0;
+                    int tx = cx + (int)Math.Round(Math.Cos(ang) * (radius + 15));
+                    int ty = cy + (int)Math.Round(Math.Sin(ang) * (radius + 15));
+                    TextRenderer.DrawText(g, i.ToString(), Kx9.Stencil8, new Point(tx - 4, ty - 6),
+                        Color.FromArgb(96, 94, 70), TextFormatFlags.NoPrefix);
                 }
             }
 
@@ -610,6 +856,82 @@ namespace MediaAudioExtractor
                 }
             }
             return bmp;
+        }
+
+        // ---------------- 监听响应铭牌（填充监控列下方留白） ----------------
+        public static void ResponsePlate(Graphics g, Rectangle r)
+        {
+            if (r.Width < 140 || r.Height < 64) { return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (LinearGradientBrush bg = new LinearGradientBrush(
+                       new Rectangle(r.X, r.Y, Math.Max(2, r.Width), Math.Max(2, r.Height)),
+                       Color.FromArgb(200, 192, 154), Color.FromArgb(166, 158, 122), 90f))
+            {
+                Kx9.FillRound(g, r, 4, bg);
+            }
+            using (Pen edge = new Pen(Color.FromArgb(130, 60, 56, 38)))
+            {
+                Kx9.DrawRound(g, r, 4, edge);
+            }
+            using (Pen hi = new Pen(Color.FromArgb(120, 248, 242, 206)))
+            {
+                g.DrawLine(hi, r.X + 4, r.Y + 1, r.Right - 5, r.Y + 1);
+            }
+            using (Pen inEdge = new Pen(Color.FromArgb(64, 70, 66, 44)))
+            {
+                g.DrawRectangle(inEdge, r.X + 4, r.Y + 4, r.Width - 9, r.Height - 9);
+            }
+            Screw(g, new Point(r.X + 9, r.Y + 9), 5);
+            Screw(g, new Point(r.Right - 10, r.Y + 9), 5);
+            Screw(g, new Point(r.X + 9, r.Bottom - 10), 5);
+            Screw(g, new Point(r.Right - 10, r.Bottom - 10), 5);
+
+            Kx9.Tracked(g, "MONITOR RESPONSE", Kx9.Stencil8, Color.FromArgb(74, 68, 46),
+                new Point(r.X + 16, r.Y + 7), 1);
+            string note = "±1 dB";
+            Size ns = Kx9.TrackedSize(g, note, Kx9.Stencil8, 1);
+            Kx9.Tracked(g, note, Kx9.Stencil8, Color.FromArgb(104, 98, 72),
+                new Point(r.Right - 16 - ns.Width, r.Y + 7), 1);
+
+            Rectangle chart = new Rectangle(r.X + 18, r.Y + 22, r.Width - 36, Math.Max(16, r.Height - 44));
+            using (Pen grid = new Pen(Color.FromArgb(46, 70, 64, 42)))
+            {
+                for (int i = 0; i <= 4; i++)
+                {
+                    int gx = chart.X + chart.Width * i / 4;
+                    g.DrawLine(grid, gx, chart.Y, gx, chart.Bottom);
+                }
+                for (int i = 0; i <= 2; i++)
+                {
+                    int gy = chart.Y + chart.Height * i / 2;
+                    g.DrawLine(grid, chart.X, gy, chart.Right, gy);
+                }
+            }
+            Point[] pts = new Point[41];
+            for (int i = 0; i < pts.Length; i++)
+            {
+                double t = i / (double)(pts.Length - 1);
+                double gain;
+                if (t < 0.13) { double u = (0.13 - t) / 0.13; gain = 0.84 - u * u * 0.62; }
+                else if (t > 0.85) { double u = (t - 0.85) / 0.15; gain = 0.84 - u * u * 0.62; }
+                else { gain = 0.84 - Math.Abs(t - 0.49) * 0.05; }
+                if (gain < 0) { gain = 0; }
+                if (gain > 1) { gain = 1; }
+                int px = chart.X + (int)Math.Round(t * (chart.Width - 1));
+                int py = chart.Bottom - 2 - (int)Math.Round(gain * (chart.Height - 4));
+                pts[i] = new Point(px, py);
+            }
+            using (Pen curve = new Pen(Color.FromArgb(190, 128, 82, 26), 1.6f))
+            {
+                curve.LineJoin = LineJoin.Round;
+                g.DrawLines(curve, pts);
+            }
+            Kx9.CenterText(g, "20", Kx9.Stencil8, Color.FromArgb(92, 86, 62),
+                new Rectangle(chart.X - 4, chart.Bottom + 2, 22, 13));
+            Kx9.CenterText(g, "1k", Kx9.Stencil8, Color.FromArgb(92, 86, 62),
+                new Rectangle(chart.X + chart.Width / 2 - 11, chart.Bottom + 2, 22, 13));
+            Kx9.CenterText(g, "20k", Kx9.Stencil8, Color.FromArgb(92, 86, 62),
+                new Rectangle(chart.Right - 18, chart.Bottom + 2, 22, 13));
         }
 
         // ---------------- 铭牌 ----------------

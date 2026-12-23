@@ -660,6 +660,8 @@ namespace MediaAudioExtractor
             int plotBottom = rc.Height - RulerH - 4;
             int w = rc.Width - Pad * 2;
             if (w <= 10 || plotBottom <= plotTop) { return; }
+            // 空状态只剩走纸底图与提示，不画选区括号/播放头（避免左缘出现一条孤立橙线）
+            if (!HasAudio || Peaks == null || Peaks.Length == 0 || Duration <= 0) { return; }
 
             int xs = XAt(SelStart), xe = XAt(SelEnd);
             if (xe - xs < 2) { xe = xs + 2; }

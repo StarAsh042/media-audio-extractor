@@ -109,8 +109,6 @@ namespace MediaAudioExtractor
             base.OnShown(e);
             if (_shownOnce) { return; }
             _shownOnce = true;
-            // 无边框窗口最大化时默认会盖住任务栏：一开始就限定到工作区
-            try { MaximizedBounds = Screen.FromControl(this).WorkingArea; } catch (Exception) { }
             // 组件准备改在窗体显示后启动，避免构造函数阶段就占用线程池/触发早期回调
             SetDownStatus("正在准备内置组件（首次运行需解压约 100 MB）…");
             ThreadPool.QueueUserWorkItem(delegate { PrepareTools(); });
@@ -481,6 +479,8 @@ namespace MediaAudioExtractor
         {
             _theme = t;
             t.Apply(this);
+            // 主题会改 NumericUpDown 边框样式并移动其内部子控件，重新排一次让自绘摇杆对齐
+            if (_canvas != null) { LayoutKx9(); }
             ApplyTitleBarTheme();
             Invalidate(true);
         }
@@ -510,13 +510,6 @@ namespace MediaAudioExtractor
                 DwmSetWindowAttribute(Handle, 33, ref pref, 4);
             }
             catch (Exception) { }
-            // 关闭该窗口的 DWM 过渡动画：最大化/还原不再卡顿
-            try
-            {
-                int noAnim = 1;   // DWMWA_TRANSITIONS_FORCEDISABLED
-                DwmSetWindowAttribute(Handle, 3, ref noAnim, 4);
-            }
-            catch (Exception) { }
             FlushPostQueue();
         }
 
@@ -525,8 +518,8 @@ namespace MediaAudioExtractor
             get
             {
                 CreateParams cp = base.CreateParams;
-                // 无标题栏、固定尺寸：不再提供拖动边框缩放（只保留最大化/还原）
-                cp.Style |= 0x00010000;    // WS_MAXIMIZEBOX
+                // 无标题栏、固定尺寸：不提供边框缩放，也不提供最大化
+                cp.Style &= ~0x00010000;   // 去掉 WS_MAXIMIZEBOX
                 cp.Style |= 0x00020000;    // WS_MINIMIZEBOX
                 cp.ClassStyle |= 0x00020000;  // CS_DROPSHADOW
                 return cp;
@@ -547,6 +540,8 @@ namespace MediaAudioExtractor
 
         protected override void WndProc(ref Message m)
         {
+            // 固定尺寸窗口：屏蔽系统最大化命令（Win+↑ / 任务栏菜单 / 外部消息）
+            if (m.Msg == 0x0112 && ((int)m.WParam & 0xFFF0) == 0xF030) { return; }
             if (m.Msg == 0x0231) { _inSizeMove = true; }          // WM_ENTERSIZEMOVE
             base.WndProc(ref m);
             if (m.Msg == 0x0232)                                  // WM_EXITSIZEMOVE

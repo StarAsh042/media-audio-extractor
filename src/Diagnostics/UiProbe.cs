@@ -834,6 +834,8 @@ namespace MediaAudioExtractor
                 for (int j = i + 1; j < kids.Length; j++)
                 {
                     if (kids[i] is Label && kids[j] is Label) { continue; }
+                    // 数值框摇杆是故意盖在系统上下箭头上的自绘子控件，不算布局重叠
+                    if (kids[i] is KxRocker || kids[j] is KxRocker) { continue; }
                     if (kids[i].Bounds.IntersectsWith(kids[j].Bounds))
                     {
                         bad++;
