@@ -29,6 +29,19 @@ namespace MediaAudioExtractor
         private double _knobMonitorValue = 1.0;
         private double _knobScrubValue;
         private double _vuLShown, _vuRShown;
+        private double _vuPreviewLevel;
+        private long _vuPreviewUntil;
+        private long _vuLastTick;
+        private readonly System.Windows.Forms.Timer _vuTimer = new System.Windows.Forms.Timer();
+        private const double VuWindowSec = 0.06;      // 取样窗口：约 ±30ms 包络峰值
+        private const double VuAttackTau = 0.045;     // 表针上升时间常数
+        private const double VuReleaseTau = 0.27;     // 表针回落时间常数
+        private const double VuPreviewHoldSec = 0.16; // 定位 / 拖动时预览保持时间
+        private Rectangle _rcResponse, _rcResponseChart;
+        private float[] _specShown, _specAvg, _specRaw;   // 平滑频谱 / 整段平均 / 取样缓冲
+        private string _specFor;                          // 频谱对应的试听 WAV
+        private int _specMode;                            // 0 = 平均，1 = 实时，2 = 定位保持
+        private long _specAvgToken;                       // 后台平均分析序号：换会话后丢弃过期结果
         private bool _lampPhonesOn, _lampPowerOn, _lampSignalOn;
         private bool _muted;
         private bool _videoVisible;
@@ -192,7 +205,7 @@ namespace MediaAudioExtractor
             _wave.SelectionChanged += OnWaveSelection;
             _wave.SeekRequested += OnWaveSeek;
             _wave.ViewChanged += OnWaveViewChanged;
-            _wave.PositionPreview += delegate(object s, EventArgs e) { UpdateTimeLabel(); };
+            _wave.PositionPreview += delegate(object s, EventArgs e) { UpdateTimeLabel(); VuPreviewAtPosition(); };
 
             _canvas.Controls.AddRange(new Control[] { _txtUrl, _txtOut, _txtName, _txtLog,
                                                       _cmbQuality, _cmbFormat, _cmbBitrate,
@@ -378,6 +391,21 @@ namespace MediaAudioExtractor
             _rcMonitorPlate = new Rectangle(_rcMonitor.X + Px(10, s), _rcMonitor.Bottom - Px(46, s),
                                             _rcMonitor.Width - Px(20, s), Px(36, s));
 
+            // 喇叭罩与铭牌之间的留白：放 RESPONSE 频谱铭牌（空间不足时不画）
+            _rcResponse = Rectangle.Empty;
+            _rcResponseChart = Rectangle.Empty;
+            int gapY = _rcMonitor.Y + Px(584, s);
+            int gapBottom = _rcMonitorPlate.Y - Px(12, s);
+            int gapH = gapBottom - gapY;
+            if (gapH >= 64)
+            {
+                int pw = Math.Min(_rcMonitor.Width - Px(56, s), Px(216, s));
+                int ph = Math.Min(gapH, Px(92, s));
+                _rcResponse = new Rectangle(_rcMonitor.X + (_rcMonitor.Width - pw) / 2,
+                                            gapY + (gapH - ph) / 2, pw, ph);
+                _rcResponseChart = KxPaint.ResponseChartRect(_rcResponse);
+            }
+
             // ---------- 窗口键（固定在视口右上角） ----------
             int kw = Px(30, s), kh = Px(22, s);
             int kx = ClientSize.Width - Px(24, s) - kw;
@@ -501,12 +529,39 @@ namespace MediaAudioExtractor
         }
 
         // ================= 绘制 =================
-        internal void PaintMachine(Graphics g)
+        internal void PaintMachine(Graphics g, Rectangle clip)
         {
             if (_canvas == null || _hit.Count == 0) { return; }
             System.Diagnostics.Stopwatch prof = _profiling ? System.Diagnostics.Stopwatch.StartNew() : null;
             long bakeMs = -1;
             bool stretch = (_inSizeMove || _staleLayers) && _caseLayer != null && _staticSize != ClientSize;
+            Point scroll = _canvas.AutoScrollPosition;
+
+            // 高频动画（VU 表针 / RESPONSE 频谱）只让 MONITOR 列局部失效：
+            // 这时只需要重画这一列的可动部件，整窗的按键 / 文字 / 走纸都不碰。
+            if (!stretch && !_helpMode && _caseLayer != null && _contentLayer != null &&
+                _rcMonitor.Width > 0 && !clip.IsEmpty)
+            {
+                Rectangle contentClip = clip;
+                contentClip.Offset(-scroll.X, -scroll.Y);
+                if (_rcMonitor.Contains(contentClip))
+                {
+                    g.DrawImageUnscaled(_caseLayer, 0, 0);
+                    GraphicsState fast = g.Save();
+                    g.TranslateTransform(scroll.X, scroll.Y);
+                    g.DrawImageUnscaled(_contentLayer, 0, 0);
+                    PaintMonitor(g);
+                    DrawHover(g);
+                    g.Restore(fast);
+                    if (prof != null)
+                    {
+                        prof.Stop();
+                        Prof("Paint monitor-only total=" + prof.ElapsedMilliseconds + " ms");
+                    }
+                    return;
+                }
+            }
+
             if (stretch)
             {
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
@@ -520,7 +575,6 @@ namespace MediaAudioExtractor
                 if (_caseLayer != null) { g.DrawImageUnscaled(_caseLayer, 0, 0); }
             }
 
-            Point scroll = _canvas.AutoScrollPosition;
             GraphicsState st = g.Save();
             g.TranslateTransform(scroll.X, scroll.Y);
             if (stretch && _contentLayer != null)
@@ -658,8 +712,23 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, R("export"), "⤓ 导出选区", KxKeyKind.Execute, _exportEnabled, false, _pressed == "export");
 
             // ---- MONITOR ----
+            PaintMonitor(g);
+
+            DrawHover(g);
+        }
+
+        /// <summary>MONITOR 列的可动部件：双 VU、RESPONSE 频谱、监听旋钮、指示灯。</summary>
+        private void PaintMonitor(Graphics g)
+        {
             KxPaint.Vu(g, _rcVuL, "L", _vuLShown);
             KxPaint.Vu(g, _rcVuR, "R", _vuRShown);
+            if (_rcResponseChart.Width > 0)
+            {
+                bool live;
+                float[] disp = SpectrumDisplay(out live);
+                string note = _specMode == 1 ? "LIVE" : (_specMode == 2 ? "HOLD" : "AVG");
+                KxPaint.ResponseCurve(g, _rcResponse, _rcResponseChart, disp, disp == null ? null : note);
+            }
             KxPaint.Knob(g, R("knobMonitor"), "MONITOR LEVEL", _knobMonitorValue, true, true);
             KxPaint.Lamp(g, R("lampPhones"), _lampPhonesOn, Kx9.Lamp, "PHONES");
             float s = _layoutScale;
@@ -667,19 +736,18 @@ namespace MediaAudioExtractor
                 _lampPowerOn, Kx9.Lamp, "POWER");
             KxPaint.Lamp(g, new Rectangle(_rcMonitor.X + Px(192, s), _rcMonitor.Y + Px(536, s), Px(64, s), Px(40, s)),
                 _lampSignalOn, Kx9.PlayRed, "SIGNAL");
+        }
 
-            // 悬停高亮：一眼看出当前可交互的元素
-            if (_hover != null && !_helpMode)
+        /// <summary>悬停高亮：一眼看出当前可交互的元素。</summary>
+        private void DrawHover(Graphics g)
+        {
+            if (_hover == null || _helpMode) { return; }
+            Rectangle hr = R(_hover);
+            if (hr == Rectangle.Empty) { hr = RF(_hover); }
+            if (hr == Rectangle.Empty) { return; }
+            using (Pen hp = new Pen(Color.FromArgb(190, Kx9.Amber), 2f))
             {
-                Rectangle hr = R(_hover);
-                if (hr == Rectangle.Empty) { hr = RF(_hover); }
-                if (hr != Rectangle.Empty)
-                {
-                    using (Pen hp = new Pen(Color.FromArgb(190, Kx9.Amber), 2f))
-                    {
-                        Kx9.DrawRound(g, new Rectangle(hr.X + 1, hr.Y + 1, hr.Width - 3, hr.Height - 3), 4, hp);
-                    }
-                }
+                Kx9.DrawRound(g, new Rectangle(hr.X + 1, hr.Y + 1, hr.Width - 3, hr.Height - 3), 4, hp);
             }
         }
 
@@ -741,16 +809,7 @@ namespace MediaAudioExtractor
                 ProfStep("plates", step);
                 KxPaint.Grille(g, _rcGrille);
                 ProfStep("grille", step);
-                int gapY = _rcMonitor.Y + Px(584, s);
-                int gapBottom = _rcMonitorPlate.Y - Px(12, s);
-                int gapH = gapBottom - gapY;
-                if (gapH >= 64)
-                {
-                    int pw = Math.Min(_rcMonitor.Width - Px(56, s), Px(216, s));
-                    int ph = Math.Min(gapH, Px(92, s));
-                    KxPaint.ResponsePlate(g, new Rectangle(_rcMonitor.X + (_rcMonitor.Width - pw) / 2,
-                        gapY + (gapH - ph) / 2, pw, ph));
-                }
+                if (_rcResponse.Width > 0) { KxPaint.ResponsePlate(g, _rcResponse); }
 
                 // 静态说明文字
                 Caption(g, "音质", _rcSource.X + Px(10, s), _rcSource.Y + Px(176, s));
@@ -1342,33 +1401,267 @@ namespace MediaAudioExtractor
         private void UpdateVu()
         {
             if (_canvas == null) { return; }
-            double level = 0;
-            float[] pk = _wave.Peaks;
-            if (pk != null && pk.Length > 0 && _wave.Duration > 0)
-            {
-                int i = (int)Math.Round(_wave.Position / _wave.Duration * (pk.Length - 1));
-                if (i < 0) { i = 0; }
-                if (i >= pk.Length) { i = pk.Length - 1; }
-                level = pk[i];
-                if (level < 0) { level = 0; }
-                if (level > 1) { level = 1; }
-                level = Math.Sqrt(level);
-            }
-            _vuLShown = AdvanceVu(_vuLShown, level);
-            _vuRShown = AdvanceVu(_vuRShown, level * 0.85);
             _lampPhonesOn = _player.IsOpen && !_muted;
             _lampPowerOn = _toolsReady || _session != null;
             _lampSignalOn = _player.IsPlaying || _busy;
             if (_wave.Duration > 0) { _knobScrubValue = _wave.Position / _wave.Duration; }
+            bool animating = _player.IsPlaying || _vuPreviewUntil > System.Diagnostics.Stopwatch.GetTimestamp() ||
+                             _vuLShown > 0.0001 || _vuRShown > 0.0001;
+            if (animating) { StartVuTimer(); }
             _canvas.Invalidate();
         }
 
-        private static double AdvanceVu(double shown, double target)
+        // ================= VU 表针动画 =================
+        // 约 30fps 独立于 80ms 的走纸刷新：按播放器实时位置从整段波形包络取样，
+        // 以快起慢落的时间常数逼近目标，听感上跟随波形起伏；暂停 / 停止后自然回零。
+
+        private void StartVuTimer()
         {
-            double v = target > shown ? shown + (target - shown) * 0.55 : shown + (target - shown) * 0.16;
-            if (v < 0) { v = 0; }
-            if (v > 1) { v = 1; }
-            return v;
+            if (_vuTimer == null) { return; }
+            if (!_vuTimer.Enabled)
+            {
+                _vuLastTick = 0;
+                _vuTimer.Start();
+            }
+        }
+
+        private void StopVuTimer()
+        {
+            if (_vuTimer != null && _vuTimer.Enabled) { _vuTimer.Stop(); }
+            _vuLastTick = 0;
+        }
+
+        private void ResetVu()
+        {
+            StopVuTimer();
+            _vuLShown = 0;
+            _vuRShown = 0;
+            _vuPreviewLevel = 0;
+            _vuPreviewUntil = 0;
+        }
+
+        /// <summary>定位 / 拖动波形时给表针一个与当前位置包络对应的短促预览。</summary>
+        private void VuPreviewAtPosition()
+        {
+            if (_canvas == null || _wave == null || !_wave.HasAudio || _wave.Duration <= 0) { return; }
+            double sec = _wave.Position;
+            if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
+            if (sec > _wave.Duration) { sec = _wave.Duration; }
+            _vuPreviewLevel = _muted ? 0 : VuLevelAt(sec);
+            long hold = (long)Math.Round(System.Diagnostics.Stopwatch.Frequency * VuPreviewHoldSec);
+            _vuPreviewUntil = System.Diagnostics.Stopwatch.GetTimestamp() + hold;
+            HoldSpectrumAt(sec);
+            StartVuTimer();
+        }
+
+        private void OnVuTick(object sender, EventArgs e)
+        {
+            if (_canvas == null || _wave == null) { StopVuTimer(); return; }
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            double dt = _vuLastTick > 0
+                ? (now - _vuLastTick) / (double)System.Diagnostics.Stopwatch.Frequency
+                : 0.04;
+            _vuLastTick = now;
+            if (dt <= 0) { dt = 0.04; }
+            if (dt > 0.25) { dt = 0.25; }
+
+            bool preview = _vuPreviewUntil > 0 && now < _vuPreviewUntil;
+            bool playing = _player != null && _player.IsPlaying && _wave.HasAudio;
+            double targetL = 0;
+            bool active = false;
+            if (preview)
+            {
+                targetL = _vuPreviewLevel;
+                active = true;
+            }
+            else if (playing)
+            {
+                double sec = _player.PositionMs / 1000.0;
+                if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
+                double dur = _session != null && _session.Duration > 0 ? _session.Duration : _wave.Duration;
+                if (dur > 0 && sec > dur) { sec = dur; }
+                targetL = _muted ? 0 : VuLevelAt(sec);
+                active = true;
+                if (!preview) { UpdateLiveSpectrum(sec); }
+            }
+            double targetR = targetL * 0.86;
+
+            double tauL = targetL > _vuLShown ? VuAttackTau : VuReleaseTau;
+            double tauR = targetR > _vuRShown ? VuAttackTau * 1.12 : VuReleaseTau * 1.15;
+            double aL = 1.0 - Math.Exp(-dt / tauL);
+            double aR = 1.0 - Math.Exp(-dt / tauR);
+            _vuLShown += (targetL - _vuLShown) * aL;
+            _vuRShown += (targetR - _vuRShown) * aR;
+            if (_vuLShown < 0) { _vuLShown = 0; }
+            if (_vuLShown > 1) { _vuLShown = 1; }
+            if (_vuRShown < 0) { _vuRShown = 0; }
+            if (_vuRShown > 1) { _vuRShown = 1; }
+
+            bool settled = !active && _vuLShown < 0.0012 && _vuRShown < 0.0012;
+            if (settled)
+            {
+                _vuLShown = 0;
+                _vuRShown = 0;
+            }
+            InvalidateVu();
+            if (settled)
+            {
+                if (_vuTimer != null) { _vuTimer.Stop(); }
+                _vuLastTick = 0;
+            }
+        }
+
+        /// <summary>当前播放位置对应的表针目标（0..1）：取邻近 ±30ms 的包络峰值并开方扩展低电平。</summary>
+        private double VuLevelAt(double sec)
+        {
+            double dur = _session != null && _session.Duration > 0
+                ? _session.Duration
+                : (_wave != null ? _wave.Duration : 0);
+            float pk = 0f;
+            if (_fullPeaks != null && _fullPeaks.Length > 0 && dur > 0)
+            {
+                pk = SamplePeakWindow(_fullPeaks, 0, dur, sec, VuWindowSec);
+            }
+            else if (_wave != null && _wave.Peaks != null && _wave.Peaks.Length > 0 &&
+                     _wave.PeakEnd > _wave.PeakStart)
+            {
+                pk = SamplePeakWindow(_wave.Peaks, _wave.PeakStart, _wave.PeakEnd, sec, VuWindowSec);
+            }
+            double level = Math.Sqrt(pk);
+            if (level < 0) { level = 0; }
+            if (level > 1) { level = 1; }
+            return level;
+        }
+
+        private static float SamplePeakWindow(float[] peaks, double rangeStart, double rangeEnd,
+                                              double sec, double windowSec)
+        {
+            if (peaks == null || peaks.Length == 0) { return 0f; }
+            double span = rangeEnd - rangeStart;
+            if (span <= 0.0000001 || sec < rangeStart || sec > rangeEnd) { return 0f; }
+            double half = windowSec * 0.5;
+            double t0 = sec - half;
+            double t1 = sec + half;
+            if (t0 < rangeStart) { t0 = rangeStart; }
+            if (t1 > rangeEnd) { t1 = rangeEnd; }
+            int n = peaks.Length;
+            int i0 = (int)Math.Floor((t0 - rangeStart) / span * n);
+            int i1 = (int)Math.Floor((t1 - rangeStart) / span * n);
+            if (i0 < 0) { i0 = 0; }
+            if (i0 >= n) { i0 = n - 1; }
+            if (i1 < i0) { i1 = i0; }
+            if (i1 >= n) { i1 = n - 1; }
+            float max = 0f;
+            for (int i = i0; i <= i1; i++)
+            {
+                float p = peaks[i];
+                if (p > max) { max = p; }
+            }
+            return max;
+        }
+
+        /// <summary>只刷新两块 VU 表与 RESPONSE 曲线区域，避免 30fps 动画引发整窗重绘。</summary>
+        private void InvalidateVu()
+        {
+            if (_canvas == null || _helpMode) { return; }
+            Rectangle vu = Rectangle.Union(_rcVuL, _rcVuR);
+            if (vu.Width <= 0 || vu.Height <= 0) { _canvas.Invalidate(); return; }
+            vu.Inflate(8, 8);
+            Point scroll = _canvas.AutoScrollPosition;
+            using (Region reg = new Region(vu))
+            {
+                if (_rcResponse.Width > 0)
+                {
+                    Rectangle resp = _rcResponse;
+                    resp.Inflate(8, 8);
+                    reg.Union(resp);
+                }
+                reg.Translate(scroll.X, scroll.Y);
+                _canvas.Invalidate(reg);
+            }
+        }
+
+        // ================= RESPONSE 频谱 =================
+        // 没有播放时显示整段平均频谱；播放时跟着播放头实时取样；
+        // 暂停 / 拖动定位后保持当时的频谱（HOLD），停止后回到平均。
+
+        private void ResetSpectrum()
+        {
+            _specShown = null;
+            _specAvg = null;
+            _specRaw = null;
+            _specFor = null;
+            _specMode = 0;
+            _specAvgToken++;
+        }
+
+        /// <summary>载入完成后在后台算整段平均频谱（约 120 个窗，几十毫秒），结果回到 UI 线程。</summary>
+        private void StartAverageSpectrum(AudioSession s)
+        {
+            if (s == null || string.IsNullOrEmpty(s.PreviewWav) || s.Duration <= 0) { return; }
+            _specFor = s.PreviewWav;
+            _specMode = 0;
+            long token = ++_specAvgToken;
+            string path = s.PreviewWav;
+            double dur = s.Duration;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                float[] avg = new float[SpectrumTap.Bands];
+                bool ok = SpectrumTap.Average(path, dur, avg, 120);
+                Post(delegate
+                {
+                    if (token != _specAvgToken) { return; }
+                    if (!ok) { return; }
+                    _specAvg = avg;
+                    if (_specMode == 0) { InvalidateVu(); }
+                });
+            });
+        }
+
+        /// <summary>播放中实时取样并做「快起慢落」平滑。</summary>
+        private void UpdateLiveSpectrum(double sec)
+        {
+            if (_specFor == null) { return; }
+            if (_specRaw == null) { _specRaw = new float[SpectrumTap.Bands]; }
+            if (!SpectrumTap.SampleAt(_specFor, sec, _specRaw)) { return; }
+            if (_specShown == null) { _specShown = new float[SpectrumTap.Bands]; }
+            for (int i = 0; i < _specShown.Length; i++)
+            {
+                float cur = _specShown[i];
+                float a = _specRaw[i];
+                _specShown[i] = a > cur ? cur + (a - cur) * 0.62f : cur + (a - cur) * 0.24f;
+            }
+            _specMode = 1;
+        }
+
+        /// <summary>暂停 / 定位时一次性取样，保持在该位置的频谱。</summary>
+        private void HoldSpectrumAt(double sec)
+        {
+            if (_specFor == null) { return; }
+            float[] bands = new float[SpectrumTap.Bands];
+            if (!SpectrumTap.SampleAt(_specFor, sec, bands)) { return; }
+            _specShown = bands;
+            _specMode = 2;
+            InvalidateVu();
+        }
+
+        /// <summary>曲线显示值 0..1（按当前帧最大值归一化并开方提亮低电平）；null 为静态校准线。</summary>
+        private float[] SpectrumDisplay(out bool live)
+        {
+            live = _specMode == 1;
+            float[] src = _specMode == 0 ? _specAvg : _specShown;
+            if (src == null) { return null; }
+            float max = 0.0001f;
+            for (int i = 0; i < src.Length; i++) { if (src[i] > max) { max = src[i]; } }
+            float[] disp = new float[src.Length];
+            for (int i = 0; i < src.Length; i++)
+            {
+                double v = Math.Sqrt(src[i] / max);
+                if (v < 0) { v = 0; }
+                if (v > 1) { v = 1; }
+                disp[i] = (float)v;
+            }
+            return disp;
         }
 
         private void SetDownStatus(string s) { _downStatus = s ?? ""; if (_canvas != null) { _canvas.Invalidate(); } }
@@ -1414,6 +1707,7 @@ namespace MediaAudioExtractor
             if (disposing)
             {
                 if (_settleTimer != null) { _settleTimer.Dispose(); _settleTimer = null; }
+                if (_vuTimer != null) { _vuTimer.Stop(); _vuTimer.Dispose(); }
                 if (_caseLayer != null) { _caseLayer.Dispose(); _caseLayer = null; }
                 if (_contentLayer != null) { _contentLayer.Dispose(); _contentLayer = null; }
             }
