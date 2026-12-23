@@ -404,6 +404,7 @@ namespace MediaAudioExtractor
             _wave.Invalidate();
             UpdateSelectionLabels();
             UpdateTimeLabel();
+            UpdateFxPreview();
 
             SetExportStatus((local ? "本地文件时长 " : "源文件时长 ") + Fmt.Clock(s.Duration) +
                                     "，格式 " + s.FormatNote + "。拖动波形上的黄色操作杆选择要裁剪的片段。");

@@ -51,6 +51,7 @@ namespace MediaAudioExtractor
         private bool _downloadEnabled, _cancelEnabled, _playEnabled, _stopEnabled, _auditionEnabled;
         private bool _markStartEnabled, _markEndEnabled, _selectAllEnabled, _exportEnabled, _fmtKeysEnabled;
         private bool _tabChart;
+        private bool _fxPreview;   // 效果预览：波形叠加处理后包络，试听套用滤镜链
         private string _srcTitle = "NO SOURCE";
         private string _srcMeta = "粘贴网址或选择/拖入文件";
         private string _srcRight = "STANDBY";
@@ -84,7 +85,7 @@ namespace MediaAudioExtractor
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
         private const int SrcH = 280;
-        private const int ShapingH = 160;
+        private const int ShapingH = 186;
         private const int BottomBoxH = 226;
         private const int TransportH = 88;
 
@@ -316,6 +317,7 @@ namespace MediaAudioExtractor
             Hit("lowcut", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(86, s), Px(104, s), Px(22, s));
             Hit("loudnorm", _rcShaping.X + Px(128, s), _rcShaping.Y + Px(86, s), Px(110, s), Px(22, s));
             Hit("knobTrim", _rcShaping.X + Px(250, s), _rcShaping.Y + Px(72, s), Px(58, s), Px(76, s));
+            Hit("fxPreview", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(140, s), Px(96, s), Px(24, s));
 
             // ---------- 03 PATCH ----------
             int plateY = _rcPatch.Bottom - Px(44, s);
@@ -674,6 +676,7 @@ namespace MediaAudioExtractor
             KxPaint.Toggle(g, R("lowcut"), _chkLowCut.Checked, _chkLowCut.Enabled, "低切 80Hz");
             KxPaint.Toggle(g, R("loudnorm"), _chkLoudnorm.Checked, _chkLoudnorm.Enabled, "响度标准化");
             KxPaint.Knob(g, R("knobTrim"), "TRIM", _knobTrimValue, true);
+            KxPaint.Key(g, R("fxPreview"), "效果预览", KxKeyKind.Segment, true, _fxPreview, _pressed == "fxPreview");
 
             // ---- 走纸区 ----
             KxPaint.Key(g, R("tabWave"), "WAVEFORM", KxKeyKind.Segment, true, !_tabChart, _pressed == "tabWave");
@@ -823,6 +826,8 @@ namespace MediaAudioExtractor
                 Caption(g, "dB", _rcShaping.X + Px(112, s), _rcShaping.Y + Px(58, s));
                 Caption(g, "顺序：低切→增益→响度→淡入→淡出",
                     _rcShaping.X + Px(12, s), _rcShaping.Y + Px(116, s), Px(230, s));
+                Caption(g, "波形叠加 · 试听滤镜",
+                    _rcShaping.X + Px(116, s), _rcShaping.Y + Px(150, s), Px(200, s));
 
                 // 波形区顶部：同步说明 + 选区数值标签
                 RightCaption(g, "48 KHZ · 24-BIT · SYNC", _rcWavePanel.Right - Px(22, s), _rcWavePanel.Y + Px(16, s));
@@ -1278,6 +1283,8 @@ namespace MediaAudioExtractor
                 case "tabWave":
                 case "tabChart":
                     return KeySoundKind.Segment;
+                case "fxPreview":
+                    return KeySoundKind.Toggle;
                 case "lowcut":
                     return _chkLowCut != null && _chkLowCut.Enabled ? KeySoundKind.Toggle : (KeySoundKind?)null;
                 case "loudnorm":
@@ -1313,6 +1320,7 @@ namespace MediaAudioExtractor
             if (id == "selBitrate") { CycleCombo(_cmbBitrate); return; }
             if (id == "tabWave") { SetWaveTab(false); return; }
             if (id == "tabChart") { SetWaveTab(true); return; }
+            if (id == "fxPreview") { ToggleFxPreview(); return; }
             if (id.StartsWith("fmt", StringComparison.Ordinal))
             {
                 int idx;
@@ -1447,7 +1455,7 @@ namespace MediaAudioExtractor
             double sec = _wave.Position;
             if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
             if (sec > _wave.Duration) { sec = _wave.Duration; }
-            _vuPreviewLevel = _muted ? 0 : VuLevelAt(sec);
+            _vuPreviewLevel = _muted ? 0 : Math.Min(1.0, VuLevelAt(sec) * FxEnvelopeAt(sec));
             long hold = (long)Math.Round(System.Diagnostics.Stopwatch.Frequency * VuPreviewHoldSec);
             _vuPreviewUntil = System.Diagnostics.Stopwatch.GetTimestamp() + hold;
             HoldSpectrumAt(sec);
@@ -1493,7 +1501,7 @@ namespace MediaAudioExtractor
                 }
                 else
                 {
-                    double level = VuLevelAt(sec);
+                    double level = Math.Min(1.0, VuLevelAt(sec) * FxEnvelopeAt(sec));
                     targetL = _muted ? 0 : level;
                     targetR = _muted ? 0 : level * 0.86;
                 }
@@ -1666,15 +1674,24 @@ namespace MediaAudioExtractor
             live = _specMode == 1;
             float[] src = _specMode == 0 ? _specAvg : _specShown;
             if (src == null) { return null; }
+            // 效果预览开启时套上滤镜的频段权重（低切会让左侧低频段明显下落）
+            float[] weights = FxSpectrumWeights();
             float max = 0.0001f;
-            for (int i = 0; i < src.Length; i++) { if (src[i] > max) { max = src[i]; } }
+            for (int i = 0; i < src.Length; i++)
+            {
+                float v = src[i];
+                if (weights != null && i < weights.Length) { v *= weights[i]; }
+                if (v > max) { max = v; }
+            }
             float[] disp = new float[src.Length];
             for (int i = 0; i < src.Length; i++)
             {
-                double v = Math.Sqrt(src[i] / max);
-                if (v < 0) { v = 0; }
-                if (v > 1) { v = 1; }
-                disp[i] = (float)v;
+                float v = src[i];
+                if (weights != null && i < weights.Length) { v *= weights[i]; }
+                double d = Math.Sqrt(v / max);
+                if (d < 0) { d = 0; }
+                if (d > 1) { d = 1; }
+                disp[i] = (float)d;
             }
             return disp;
         }
