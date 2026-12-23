@@ -102,6 +102,26 @@ namespace MediaAudioExtractor
             SetBusy(false);
             ResetWaveUi();
             RefreshUiState();
+            WarmUpFirstFrame();
+        }
+
+        /// <summary>
+        /// 窗口露出前先把一帧完整画到离屏位图：静态图层、键帽 / 旋钮 / VU 表盘等材质缓存、
+        /// 字体度量都在这里一次建好。否则第一帧要现场烘焙（慢机器上接近一秒），
+        /// 界面会先露出部分控件、再一块块补上。
+        /// </summary>
+        private void WarmUpFirstFrame()
+        {
+            if (_canvas == null || _hit.Count == 0) { return; }
+            try
+            {
+                using (Bitmap bmp = new Bitmap(Math.Max(1, ClientSize.Width), Math.Max(1, ClientSize.Height)))
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    PaintMachine(g, new Rectangle(Point.Empty, ClientSize));
+                }
+            }
+            catch (Exception) { }
         }
 
         private bool _shownOnce;
