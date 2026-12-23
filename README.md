@@ -179,6 +179,24 @@ powershell -ExecutionPolicy Bypass -File build.ps1
    `paper-fiber.png` 纸纤维，缺失时回退程序化纹理；零外部资源、零第三方依赖）；波形、VU 表针、指示灯、
    时间窗等动态元素实时绘制；标题栏用 `DwmSetWindowAttribute` 固定为深色。
 
+## 参与开发
+
+> **给外部贡献者的重要说明**
+>
+> `main` 分支受保护，且仅维护者可直接推送。
+> **请向 `dev` 分支提交 Pull Request；直接向 `main` 提交的 PR 大概率不会受理。**
+
+推荐流程：
+
+1. Fork 本仓库到你自己账号
+2. 从 `dev` 分支切出特性分支（`git checkout -b feature/xxx`）
+3. 提交改动并推送到你的 Fork
+4. 向本仓库的 **`dev` 分支** 开 Pull Request，等待 CI 通过与合并
+
+分支流向：`feature/xxx` → `dev`（日常集成）→ `main`（发布版本）
+
+---
+
 ## 项目结构
 
 ```
@@ -250,3 +268,4 @@ CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest
 - [FFmpeg](https://ffmpeg.org/)（gyan.dev essentials build）—— **GPL**（启用了 x264/x265 等 GPL 组件）
 
 若你要再分发打包好的 exe，请一并遵守 GPL 的相关要求（提供对应源码或获取途径）。
+
