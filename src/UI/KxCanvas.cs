@@ -726,9 +726,9 @@ namespace MediaAudioExtractor
                 }
             }
             // 品牌文字（先落一道暗影再压主字）
-            TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(79, bar.Y + 9),
+            TextRenderer.DrawText(g, "MAE", Kx9.Mono20, new Point(79, bar.Y + 9),
                 Color.FromArgb(150, 0, 0, 0), TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(78, bar.Y + 8),
+            TextRenderer.DrawText(g, "MAE", Kx9.Mono20, new Point(78, bar.Y + 8),
                 Color.FromArgb(239, 234, 220), TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, "FIELD CHART RECORDER", Kx9.Stencil9, new Point(146, bar.Y + 8),
                 Color.FromArgb(140, 0, 0, 0), TextFormatFlags.NoPrefix);
