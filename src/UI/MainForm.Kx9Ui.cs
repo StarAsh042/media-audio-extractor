@@ -1455,7 +1455,7 @@ namespace MediaAudioExtractor
             double sec = _wave.Position;
             if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
             if (sec > _wave.Duration) { sec = _wave.Duration; }
-            _vuPreviewLevel = _muted ? 0 : VuLevelAt(sec);
+            _vuPreviewLevel = _muted ? 0 : Math.Min(1.0, VuLevelAt(sec) * FxEnvelopeAt(sec));
             long hold = (long)Math.Round(System.Diagnostics.Stopwatch.Frequency * VuPreviewHoldSec);
             _vuPreviewUntil = System.Diagnostics.Stopwatch.GetTimestamp() + hold;
             HoldSpectrumAt(sec);
@@ -1501,7 +1501,7 @@ namespace MediaAudioExtractor
                 }
                 else
                 {
-                    double level = VuLevelAt(sec);
+                    double level = Math.Min(1.0, VuLevelAt(sec) * FxEnvelopeAt(sec));
                     targetL = _muted ? 0 : level;
                     targetR = _muted ? 0 : level * 0.86;
                 }
@@ -1674,15 +1674,24 @@ namespace MediaAudioExtractor
             live = _specMode == 1;
             float[] src = _specMode == 0 ? _specAvg : _specShown;
             if (src == null) { return null; }
+            // 效果预览开启时套上滤镜的频段权重（低切会让左侧低频段明显下落）
+            float[] weights = FxSpectrumWeights();
             float max = 0.0001f;
-            for (int i = 0; i < src.Length; i++) { if (src[i] > max) { max = src[i]; } }
+            for (int i = 0; i < src.Length; i++)
+            {
+                float v = src[i];
+                if (weights != null && i < weights.Length) { v *= weights[i]; }
+                if (v > max) { max = v; }
+            }
             float[] disp = new float[src.Length];
             for (int i = 0; i < src.Length; i++)
             {
-                double v = Math.Sqrt(src[i] / max);
-                if (v < 0) { v = 0; }
-                if (v > 1) { v = 1; }
-                disp[i] = (float)v;
+                float v = src[i];
+                if (weights != null && i < weights.Length) { v *= weights[i]; }
+                double d = Math.Sqrt(v / max);
+                if (d < 0) { d = 0; }
+                if (d > 1) { d = 1; }
+                disp[i] = (float)d;
             }
             return disp;
         }
