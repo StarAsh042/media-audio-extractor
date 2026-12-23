@@ -340,7 +340,52 @@ namespace MediaAudioExtractor
                 }
             }
             string args = FfmpegArgs.Build(src, dst, opts, ss, t, clipDuration);
-            return RunFfmpeg(args, token, out note);
+            // -progress pipe:1：ffmpeg 按 key=value 输出机器可读进度，用于导出进度条；
+            // -nostats 同时关掉 stderr 里的人类可读统计行，保持日志干净。
+            return RunFfmpegWithProgress("-progress pipe:1 -nostats " + args, token, clipDuration, out note);
+        }
+
+        /// <summary>
+        /// 与 <see cref="RunFfmpeg"/> 相同，但解析 stdout 上的 ffmpeg 进度块，
+        /// 按片段时长换算百分比并通过 Progress 事件上报（0..100）。
+        /// out_time_ms 的单位其实是微秒（ffmpeg 的历史命名），这里按微秒换算。
+        /// </summary>
+        private int RunFfmpegWithProgress(string args, CancellationToken token, double clipDuration, out string note)
+        {
+            StringBuilder sb = new StringBuilder();
+            object gate = new object();
+            double durSec = clipDuration > 0.05 ? clipDuration : 0;
+            int lastPct = -1;
+            Action<string> onOut = delegate(string line)
+            {
+                if (string.IsNullOrEmpty(line) || durSec <= 0) { return; }
+                Match m = Regex.Match(line, @"^out_time_ms=(-?\d+)");
+                if (!m.Success) { return; }
+                long us;
+                if (!long.TryParse(m.Groups[1].Value, NumberStyles.Integer,
+                                   CultureInfo.InvariantCulture, out us)) { return; }
+                double sec = us / 1000000.0;
+                if (sec < 0) { sec = 0; }
+                int pct = (int)Math.Round(sec / durSec * 100.0);
+                if (pct < 0) { pct = 0; }
+                if (pct > 100) { pct = 100; }
+                if (pct == lastPct) { return; }
+                lastPct = pct;
+                EmitStatus("正在裁剪并转码 " + pct + "%");
+                EmitProgress(pct);
+            };
+            Action<string> onErr = delegate(string line)
+            {
+                if (string.IsNullOrEmpty(line)) { return; }
+                lock (sb)
+                {
+                    if (sb.Length < 2000) { sb.AppendLine(line); }
+                }
+                EmitLog("[ffmpeg] " + line);
+            };
+            int code = ProcessRunner.Run(Tools.FfmpegPath, args, token, onOut, onErr);
+            lock (sb) { note = sb.ToString().Trim(); }
+            return code;
         }
 
         // ============ 三、波形峰值 ============

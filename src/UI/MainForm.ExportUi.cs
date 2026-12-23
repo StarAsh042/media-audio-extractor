@@ -111,6 +111,7 @@ namespace MediaAudioExtractor
             StopPlayback();
             CancellationTokenSource cts = new CancellationTokenSource();
             BeginJob(cts, "export");
+            SetExportProgress(0);
             SetExportStatus("正在准备导出 …");
             AppendLog("=== 导出选区 " + Fmt.Num(s) + "s ~ " + Fmt.Num(en) + "s ，格式 " + fmt.Id +
                       (fmt.HasBitrate ? " / " + opts.EffectiveBitrateKbps + " kbps" : " / 无损") +
@@ -131,6 +132,7 @@ namespace MediaAudioExtractor
             CancellationToken token = cts.Token;
             Extractor ex = new Extractor();
             ex.Status += delegate(string s2) { Post(delegate { SetExportStatus(s2); }); };
+            ex.Progress += delegate(int v) { Post(delegate { SetExportProgress(v); }); };
             ex.Log += delegate(string s2) { LogLine(s2); };
 
             string path = null;
@@ -158,6 +160,7 @@ namespace MediaAudioExtractor
                 }
                 _busy = false;
                 FinishJob(cts);
+                if (path != null) { SetExportProgress(100); } else { HideExportProgress(); }
                 if (path != null)
                 {
                     _lastFile = path;
