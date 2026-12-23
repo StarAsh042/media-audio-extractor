@@ -714,23 +714,38 @@ namespace MediaAudioExtractor
                     top[x] = new Point(Pad + x, mid - h);
                     bot[x] = new Point(Pad + x, mid + h);
                 }
-                using (Pen bleed = new Pen(Color.FromArgb(28, _theme.WaveBar), 3.4f))
-                using (Pen edge = new Pen(_theme.WaveBar, 1.5f))
+                if (ChartMode)
                 {
-                    bleed.LineJoin = LineJoin.Round;
-                    edge.LineJoin = LineJoin.Round;
-                    // 走纸记录笔迹：淡墨填充 + 洇纸淡边 + 墨色上下包络线
-                    Point[] poly = new Point[drawnW * 2];
-                    Array.Copy(top, poly, drawnW);
-                    for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
-                    using (SolidBrush wave = new SolidBrush(Color.FromArgb(ChartMode ? 30 : 44, _theme.WaveBar)))
+                    // 线条记录图（CHART）：不填墨，只留一条峰值描线，像记录笔划过的墨迹
+                    using (Pen bleed = new Pen(Color.FromArgb(24, _theme.WaveBar), 2.8f))
+                    using (Pen edge = new Pen(_theme.WaveBar, 1.4f))
                     {
-                        g.FillPolygon(wave, poly);
+                        bleed.LineJoin = LineJoin.Round;
+                        edge.LineJoin = LineJoin.Round;
+                        g.DrawLines(bleed, top);
+                        g.DrawLines(edge, top);
                     }
-                    g.DrawLines(bleed, top);
-                    g.DrawLines(bleed, bot);
-                    g.DrawLines(edge, top);
-                    g.DrawLines(edge, bot);
+                }
+                else
+                {
+                    // 实心包络（WAVEFORM）：淡墨填充 + 洇纸淡边 + 墨色上下包络线
+                    using (Pen bleed = new Pen(Color.FromArgb(28, _theme.WaveBar), 3.4f))
+                    using (Pen edge = new Pen(_theme.WaveBar, 1.5f))
+                    {
+                        bleed.LineJoin = LineJoin.Round;
+                        edge.LineJoin = LineJoin.Round;
+                        Point[] poly = new Point[drawnW * 2];
+                        Array.Copy(top, poly, drawnW);
+                        for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
+                        using (SolidBrush wave = new SolidBrush(Color.FromArgb(44, _theme.WaveBar)))
+                        {
+                            g.FillPolygon(wave, poly);
+                        }
+                        g.DrawLines(bleed, top);
+                        g.DrawLines(bleed, bot);
+                        g.DrawLines(edge, top);
+                        g.DrawLines(edge, bot);
+                    }
                 }
                 g.SmoothingMode = SmoothingMode.None;
             }
