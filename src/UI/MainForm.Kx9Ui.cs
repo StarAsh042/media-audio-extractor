@@ -61,6 +61,7 @@ namespace MediaAudioExtractor
         private string _selLenText = "选区时长：0.0 秒";
         private int _progress;
         private bool _progressMarquee;
+        private int _exportProgress = -1;   // 导出进度：-1 = 隐藏，0..100 = 完成百分比
 
         // ---- 静态层缓存与布局矩形 ----
         private Bitmap _caseLayer, _contentLayer;
@@ -655,6 +656,7 @@ namespace MediaAudioExtractor
             DrawTimeText(g);
             DrawLogScroll(g);
             DrawProgress(g);
+            DrawExportProgress(g);
             DrawTrimCaption(g);
 
             // ---- SOURCE ----
@@ -1035,6 +1037,37 @@ namespace MediaAudioExtractor
                 using (SolidBrush b = new SolidBrush(Kx9.Amber)) { g.FillRectangle(b, r.X, r.Y, w, r.Height); }
             }
             using (Pen p = new Pen(Color.FromArgb(10, 13, 15))) { g.DrawRectangle(p, r); }
+        }
+
+        /// <summary>
+        /// 导出进度条：EXPORT 面板底缘的一条细琥珀色光带（状态文字左侧、导出键下方）。
+        /// _exportProgress &lt; 0 时完全不画，避免空闲时留下一条空槽。
+        /// </summary>
+        private void DrawExportProgress(Graphics g)
+        {
+            if (_exportProgress < 0) { return; }
+            float s = _layoutScale;
+            Rectangle key = R("export");
+            int x = _rcExport.X + Px(12, s);
+            int right = key.Width > 0 ? key.Left - Px(10, s) : _rcExport.Right - Px(12, s);
+            int w = right - x;
+            if (w < 30) { return; }
+            Rectangle r = new Rectangle(x, _rcExport.Bottom - Px(6, s), w, Px(3, s));
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(22, 27, 30))) { g.FillRectangle(tb, r); }
+            int pct = _exportProgress;
+            if (pct < 0) { pct = 0; }
+            if (pct > 100) { pct = 100; }
+            int fw = (int)Math.Round(r.Width * (pct / 100.0));
+            if (fw > 0)
+            {
+                using (LinearGradientBrush b = new LinearGradientBrush(
+                           new Rectangle(r.X, r.Y, Math.Max(2, fw), r.Height),
+                           Kx9.AmberHot, Kx9.Amber, 0f))
+                {
+                    g.FillRectangle(b, new Rectangle(r.X, r.Y, fw, r.Height));
+                }
+            }
+            using (Pen p = new Pen(Color.FromArgb(12, 15, 17))) { g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1); }
         }
 
         private void DrawTrimCaption(Graphics g)
@@ -1637,6 +1670,20 @@ namespace MediaAudioExtractor
         private void SetProgressValue(int v)
         {
             _progress = v < 0 ? 0 : (v > 100 ? 100 : v);
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        /// <summary>导出进度（-1 也显示为空槽 0%）；HideExportProgress 隐藏整条。</summary>
+        private void SetExportProgress(int v)
+        {
+            _exportProgress = v < 0 ? 0 : (v > 100 ? 100 : v);
+            if (_canvas != null) { _canvas.Invalidate(); }
+        }
+
+        private void HideExportProgress()
+        {
+            if (_exportProgress < 0) { return; }
+            _exportProgress = -1;
             if (_canvas != null) { _canvas.Invalidate(); }
         }
 
