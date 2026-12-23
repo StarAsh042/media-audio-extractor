@@ -132,30 +132,13 @@ namespace MediaAudioExtractor
                 _wave.Invalidate();
                 return;
             }
-            ExportOptions o = ReadExportOptions();
-            double gain = Math.Pow(10.0, o.GainDb / 20.0);
-            double loud = LoudnormPreviewGain(o);
-            double a = _wave.SelStart, b = _wave.SelEnd;
-            bool hasSel = b > a;
             double ps = _wave.PeakStart, pe = _wave.PeakEnd;
             if (pe <= ps) { pe = ps + 1; }
             float[] fx = new float[src.Length];
             for (int i = 0; i < src.Length; i++)
             {
                 double t = ps + (i + 0.5) / src.Length * (pe - ps);
-                double fade = 1.0;
-                if (hasSel)
-                {
-                    if (o.FadeInSec > 1e-9 && t >= a && t < a + o.FadeInSec)
-                    {
-                        fade = Math.Min(fade, (t - a) / o.FadeInSec);
-                    }
-                    if (o.FadeOutSec > 1e-9 && t > b - o.FadeOutSec && t <= b)
-                    {
-                        fade = Math.Min(fade, (b - t) / o.FadeOutSec);
-                    }
-                }
-                double v = src[i] * gain * loud * fade;
+                double v = src[i] * FxEnvelopeAt(t);
                 if (v < 0) { v = 0; }
                 if (v > 1) { v = 1; }
                 fx[i] = (float)v;
@@ -163,6 +146,55 @@ namespace MediaAudioExtractor
             _wave.FxPeaks = fx;
             _wave.FxPreview = true;
             _wave.Invalidate();
+        }
+
+        /// <summary>
+        /// 效果预览在时刻 t 的整体电平系数：增益 × 响度（估计）× 选区内淡入淡出。
+        /// 波形叠加、表针定位预览共用，保证「看到的」与「听到的」一致。
+        /// </summary>
+        private double FxEnvelopeAt(double t)
+        {
+            if (!_fxPreview) { return 1.0; }
+            ExportOptions o = ReadExportOptions();
+            double v = Math.Pow(10.0, o.GainDb / 20.0) * LoudnormPreviewGain(o);
+            double a = _wave.SelStart, b = _wave.SelEnd;
+            if (b > a)
+            {
+                if (o.FadeInSec > 1e-9 && t >= a && t < a + o.FadeInSec)
+                {
+                    v *= Math.Min(1.0, (t - a) / o.FadeInSec);
+                }
+                if (o.FadeOutSec > 1e-9 && t > b - o.FadeOutSec && t <= b)
+                {
+                    v *= Math.Min(1.0, (b - t) / o.FadeOutSec);
+                }
+            }
+            return v;
+        }
+
+        /// <summary>
+        /// RESPONSE 频谱的逐段权重：低切按二阶巴特沃斯高通幅频响应衰减低频段，
+        /// 增益 / 响度为整体电平（频谱图按最大值归一化，只影响形状的部分才看得出来）。
+        /// 效果预览关闭时返回 null。
+        /// </summary>
+        private float[] FxSpectrumWeights()
+        {
+            if (!_fxPreview) { return null; }
+            ExportOptions o = ReadExportOptions();
+            int n = SpectrumTap.Bands;
+            float[] w = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                double f = 20.0 * Math.Pow(1000.0, (i + 0.5) / n);
+                double hp = 1.0;
+                if (o.LowCut)
+                {
+                    double x = f / ExportOptions.LowCutHz;
+                    hp = (x * x) / Math.Sqrt(1.0 + x * x * x * x);
+                }
+                w[i] = (float)hp;
+            }
+            return w;
         }
 
         /// <summary>
