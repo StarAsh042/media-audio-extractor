@@ -1109,7 +1109,7 @@ namespace MediaAudioExtractor
         }
 
         // ---------------- 键帽 ----------------
-        // 物理键帽：受光顶面渐变 + 倒角高光 + 落影 + 硬底唇 + 拉丝微粒纹理；
+        // 物理键帽：光滑塑料注塑面（受光顶面渐变 + 柔光高光斑 + 倒角高光 + 落影 + 硬底唇，无纹理）；
         // 材质按尺寸/类型/状态缓存成位图，动态绘制只贴图 + 写字 + 画选中点。
         public static void Key(Graphics g, Rectangle r, string text, KxKeyKind kind,
                                bool enabled, bool active, bool pressed)
@@ -1298,9 +1298,7 @@ namespace MediaAudioExtractor
                     GraphicsState st = g.Save();
                     g.SetClip(fp, CombineMode.Intersect);
 
-                    // 金属/漆面微纹理
-                    if (enabled || kind == KxKeyKind.Execute) { MetalTexture(g, face); }
-
+                    // 光滑塑料：不叠纹理，只保留渐变与柔光（inset + 材质光泽）
                     // 左上主光柔光罩（inset + 材质光泽）
                     int sheenA = (int)Math.Round(255f * (inset * 0.9f + gloss));
                     if (down) { sheenA = sheenA * 40 / 100; }
