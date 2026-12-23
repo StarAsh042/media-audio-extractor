@@ -85,7 +85,7 @@ namespace MediaAudioExtractor
         private const int ColLeftW = 320;
         private const int ColRightW = 292;
         private const int SrcH = 280;
-        private const int ShapingH = 160;
+        private const int ShapingH = 186;
         private const int BottomBoxH = 226;
         private const int TransportH = 88;
 
@@ -317,6 +317,7 @@ namespace MediaAudioExtractor
             Hit("lowcut", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(86, s), Px(104, s), Px(22, s));
             Hit("loudnorm", _rcShaping.X + Px(128, s), _rcShaping.Y + Px(86, s), Px(110, s), Px(22, s));
             Hit("knobTrim", _rcShaping.X + Px(250, s), _rcShaping.Y + Px(72, s), Px(58, s), Px(76, s));
+            Hit("fxPreview", _rcShaping.X + Px(12, s), _rcShaping.Y + Px(140, s), Px(96, s), Px(24, s));
 
             // ---------- 03 PATCH ----------
             int plateY = _rcPatch.Bottom - Px(44, s);
@@ -356,7 +357,6 @@ namespace MediaAudioExtractor
             Hit("zoomOut", _rcWavePanel.X + Px(204, s), rowB, Px(60, s), Px(28, s));
             Hit("zoomIn", _rcWavePanel.X + Px(268, s), rowB, Px(60, s), Px(28, s));
             Hit("fitAll", _rcWavePanel.X + Px(332, s), rowB, Px(60, s), Px(28, s));
-            Hit("fxPreview", _rcWavePanel.X + Px(396, s), rowB, Px(92, s), Px(28, s));
 
             // ---------- 中列：传输排 ----------
             int ty = _rcTransport.Y + Px(22, s);
@@ -676,6 +676,7 @@ namespace MediaAudioExtractor
             KxPaint.Toggle(g, R("lowcut"), _chkLowCut.Checked, _chkLowCut.Enabled, "低切 80Hz");
             KxPaint.Toggle(g, R("loudnorm"), _chkLoudnorm.Checked, _chkLoudnorm.Enabled, "响度标准化");
             KxPaint.Knob(g, R("knobTrim"), "TRIM", _knobTrimValue, true);
+            KxPaint.Key(g, R("fxPreview"), "效果预览", KxKeyKind.Segment, true, _fxPreview, _pressed == "fxPreview");
 
             // ---- 走纸区 ----
             KxPaint.Key(g, R("tabWave"), "WAVEFORM", KxKeyKind.Segment, true, !_tabChart, _pressed == "tabWave");
@@ -685,7 +686,6 @@ namespace MediaAudioExtractor
             KxPaint.Key(g, R("zoomOut"), "缩小", KxKeyKind.Plastic, true, false, _pressed == "zoomOut");
             KxPaint.Key(g, R("zoomIn"), "放大", KxKeyKind.Plastic, true, false, _pressed == "zoomIn");
             KxPaint.Key(g, R("fitAll"), "全览", KxKeyKind.Plastic, true, false, _pressed == "fitAll");
-            KxPaint.Key(g, R("fxPreview"), "效果预览", KxKeyKind.Segment, true, _fxPreview, _pressed == "fxPreview");
             KxPaint.Key(g, R("selectAll"), "全选", KxKeyKind.Plastic, _selectAllEnabled, false, _pressed == "selectAll");
             KxPaint.Key(g, R("focusSel"), "聚焦选区", KxKeyKind.Plastic, true, false, _pressed == "focusSel");
             KxPaint.Key(g, R("goStart"), "回到开头", KxKeyKind.Plastic, true, false, _pressed == "goStart");
@@ -826,6 +826,8 @@ namespace MediaAudioExtractor
                 Caption(g, "dB", _rcShaping.X + Px(112, s), _rcShaping.Y + Px(58, s));
                 Caption(g, "顺序：低切→增益→响度→淡入→淡出",
                     _rcShaping.X + Px(12, s), _rcShaping.Y + Px(116, s), Px(230, s));
+                Caption(g, "波形叠加 · 试听滤镜",
+                    _rcShaping.X + Px(116, s), _rcShaping.Y + Px(150, s), Px(200, s));
 
                 // 波形区顶部：同步说明 + 选区数值标签
                 RightCaption(g, "48 KHZ · 24-BIT · SYNC", _rcWavePanel.Right - Px(22, s), _rcWavePanel.Y + Px(16, s));
