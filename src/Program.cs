@@ -18,7 +18,7 @@ namespace MediaAudioExtractor
     internal static class Program
     {
         /// <summary>程序版本（与程序集版本、README、CHANGELOG 保持一致）。</summary>
-        public const string AppVersion = "1.0.0";
+        public const string AppVersion = "2.0.0";
 
         [STAThread]
         private static int Main(string[] args)

@@ -2,7 +2,7 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [2.0.0] - 2026-12-24
 
 ### 新增
 
@@ -152,4 +152,5 @@
 - 二进制组件不入库，由 `tools\fetch-tools.ps1` 获取。
 - 载入时会生成一份临时 WAV 作为**波形缓存**（约 5 MB/分钟，超长音频自动降到 22.05 kHz），存放于 `%LOCALAPPDATA%\MediaAudioExtractor\work`，下次载入时自动清理。它只用于按区间快速读取波形，**试听不经过它**。
 
+[2.0.0]: https://github.com/StarAsh042/media-audio-extractor/releases/tag/v2.0.0
 [1.0.0]: https://github.com/StarAsh042/media-audio-extractor/releases/tag/v1.0.0
