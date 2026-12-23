@@ -87,7 +87,10 @@ namespace MediaAudioExtractor
             AudioSession s = new AudioSession();
             s.SourcePath = src;
             s.PreviewWav = wav;
-            s.PlaybackPath = wav;       // 下载来的格式不定（可能是 webm/opus），仍用 WAV 试听最稳
+            // 试听直接用源文件（立体声、原始采样率交给 ffmpeg 解码），
+            // 预览 WAV 只作为波形缓存：它是单声道、超长音频还会降到 22.05 kHz，
+            // 拿来试听会把立体声下混并损失高频。
+            s.PlaybackPath = src;
             s.Title = title;
             s.Duration = dur;
             s.FormatNote = DetectFormatNote(src);
