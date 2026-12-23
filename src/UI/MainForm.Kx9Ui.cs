@@ -1052,6 +1052,7 @@ namespace MediaAudioExtractor
             if (id != null)
             {
                 _pressed = id;
+                if (!Silent && IsButtonSoundActive(id)) { KeySound.PlayClick(); }
                 if (id == "knobScrub" || id == "knobMonitor" || id == "knobTrim")
                 {
                     _dragging = id;
@@ -1136,6 +1137,64 @@ namespace MediaAudioExtractor
                 _dragging = null;
             }
             _canvas.Invalidate();
+        }
+
+        /// <summary>按键音只跟随当前可用的实体按键 / 开关；禁用件、旋钮拖动、日志滚动不发声。</summary>
+        private bool IsButtonSoundActive(string id)
+        {
+            switch (id)
+            {
+                case "winMin":
+                case "winClose":
+                case "help":
+                case "tabWave":
+                case "tabChart":
+                case "lampPhones":
+                case "zoomOut":
+                case "zoomIn":
+                case "fitAll":
+                case "focusSel":
+                case "goStart":
+                case "openDir":
+                    return true;
+                case "selQuality":
+                    return _cmbQuality != null && _cmbQuality.Enabled && _cmbQuality.Items.Count > 0;
+                case "selBitrate":
+                    return _cmbBitrate != null && _cmbBitrate.Enabled && _cmbBitrate.Items.Count > 0;
+                case "lowcut":
+                    return _chkLowCut != null && _chkLowCut.Enabled;
+                case "loudnorm":
+                    return _chkLoudnorm != null && _chkLoudnorm.Enabled;
+                case "paste":
+                    return _txtUrl != null && _txtUrl.Enabled;
+                case "browse":
+                    return _txtOut != null && _txtOut.Enabled;
+                case "download":
+                    return _downloadEnabled;
+                case "video":
+                    return _videoVisible && _videoEnabled;
+                case "cancel":
+                    return _cancelEnabled;
+                case "play":
+                    return _playEnabled;
+                case "stop":
+                    return _stopEnabled;
+                case "audition":
+                    return _auditionEnabled;
+                case "markStart":
+                    return _markStartEnabled;
+                case "markEnd":
+                    return _markEndEnabled;
+                case "selectAll":
+                    return _selectAllEnabled;
+                case "export":
+                    return _exportEnabled;
+                case "rew":
+                case "fwd":
+                    return _wave != null && _wave.HasAudio;
+            }
+            if (id != null && id.StartsWith("fmt", StringComparison.Ordinal)) { return _fmtKeysEnabled; }
+            return false;
         }
 
         private void InvokeKey(string id)
