@@ -408,6 +408,7 @@ namespace MediaAudioExtractor
             SetExportStatus((local ? "本地文件时长 " : "源文件时长 ") + Fmt.Clock(s.Duration) +
                                     "，格式 " + s.FormatNote + "。拖动波形上的黄色操作杆选择要裁剪的片段。");
             AppendLog("✔ 试听文件就绪，可播放并拖动选区。");
+            StartAverageSpectrum(s);
             RefreshUiState();
         }
     }
