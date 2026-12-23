@@ -723,9 +723,22 @@ namespace MediaAudioExtractor
         private void DrawTimeText(Graphics g)
         {
             Rectangle td = _rcTimeDisplay;
-            TextRenderer.DrawText(g, _timeText, Kx9.Mono11,
-                new Rectangle(td.X + 8, td.Y + 18, td.Width - 16, 26), Kx9.Amber,
-                TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+            string pos = _timeText, tot = "";
+            int k = _timeText.IndexOf(" / ", StringComparison.Ordinal);
+            if (k >= 0)
+            {
+                pos = _timeText.Substring(0, k);
+                tot = _timeText.Substring(k + 3);
+            }
+            TextRenderer.DrawText(g, pos, Kx9.Mono12,
+                new Rectangle(td.X + 8, td.Y + 15, td.Width - 16, 24), Kx9.Amber,
+                TextFormatFlags.NoPrefix | TextFormatFlags.Left);
+            if (tot.Length > 0)
+            {
+                TextRenderer.DrawText(g, "TOTAL " + tot, Kx9.Stencil8,
+                    new Rectangle(td.X + 8, td.Y + 35, td.Width - 16, 12), Kx9.DisplayMuted,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.Right);
+            }
         }
 
         private void DrawProgress(Graphics g)

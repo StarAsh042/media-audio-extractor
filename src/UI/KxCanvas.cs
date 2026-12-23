@@ -38,6 +38,7 @@ namespace MediaAudioExtractor
     internal static class KxPaint
     {
         private static readonly Pen RidgePen = new Pen(Color.FromArgb(70, 20, 10, 6));
+        private static readonly Pen RidgeLightPen = new Pen(Color.FromArgb(46, 205, 165, 125));
 
         // ---------------- 机壳 ----------------
         public static void Case(Graphics g, Size size)
@@ -63,6 +64,24 @@ namespace MediaAudioExtractor
                     int len = rnd.Next(10, 80);
                     g.DrawLine(sp, x, y, Math.Min(w, x + len), y + rnd.Next(-1, 2));
                 }
+            }
+            // 多倍频斑驳 + 底部积灰：旧军漆的明暗不均
+            Random mottle = new Random(8123);
+            using (SolidBrush dark = new SolidBrush(Color.FromArgb(13, 18, 22, 12)))
+            using (SolidBrush light = new SolidBrush(Color.FromArgb(11, 214, 218, 186)))
+            {
+                for (int i = 0; i < 36; i++)
+                {
+                    int x = mottle.Next(w), y = mottle.Next(h);
+                    g.FillEllipse(i % 2 == 0 ? dark : light, x, y,
+                        mottle.Next(20, 90), mottle.Next(15, 60));
+                }
+            }
+            using (LinearGradientBrush dust = new LinearGradientBrush(
+                       new Rectangle(0, h - 26, w, 26),
+                       Color.FromArgb(0, 40, 34, 22), Color.FromArgb(52, 40, 34, 22), 90f))
+            {
+                g.FillRectangle(dust, 0, h - 26, w, 26);
             }
             using (Pen hl = new Pen(Color.FromArgb(70, 220, 224, 196)))
             {
@@ -97,10 +116,17 @@ namespace MediaAudioExtractor
         public static void Chrome(Graphics g, Size size)
         {
             int w = size.Width, h = size.Height;
-            TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(30, 4),
+            Rectangle logo = new Rectangle(28, 6, 76, 34);
+            using (Pen lp = new Pen(Color.FromArgb(140, 232, 226, 196), 1.5f))
+            {
+                g.DrawRectangle(lp, logo);
+            }
+            TextRenderer.DrawText(g, "KX-9", Kx9.Mono20, new Point(logo.X + 7, logo.Y - 2),
                 Color.FromArgb(232, 226, 196), TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, "FIELD CHART RECORDER · SIGNAL SECTION · TYPE R-9",
-                Kx9.Stencil9, new Point(118, 12), Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "FIELD CHART RECORDER", Kx9.Stencil9, new Point(118, 8),
+                Color.FromArgb(196, 194, 160), TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "SIGNAL SECTION · TYPE R-9", Kx9.Stencil8, new Point(118, 25),
+                Color.FromArgb(168, 166, 138), TextFormatFlags.NoPrefix);
             string serial = "SER. NO. 07-114   24 V DC · 4.2 KG";
             Size ss = TextRenderer.MeasureText(g, serial, Kx9.Stencil8);
             TextRenderer.DrawText(g, serial, Kx9.Stencil8, new Point(w - ss.Width - 150, 16),
@@ -149,6 +175,31 @@ namespace MediaAudioExtractor
             using (Pen lightEdge = new Pen(Color.FromArgb(80, 230, 222, 180)))
             {
                 g.DrawLine(lightEdge, inner.X + 1, inner.Bottom - 1, inner.Right - 1, inner.Bottom - 1);
+            }
+            // 环境光遮蔽：靠近铝框的内侧一圈变暗（凹陷感）
+            using (Pen ao1 = new Pen(Color.FromArgb(36, 40, 36, 20)))
+            {
+                g.DrawRectangle(ao1, inner.X + 1, inner.Y + 1, inner.Width - 2, inner.Height - 2);
+                g.DrawRectangle(ao1, inner.X + 2, inner.Y + 2, inner.Width - 4, inner.Height - 4);
+            }
+            using (LinearGradientBrush aoTop = new LinearGradientBrush(
+                       new Rectangle(inner.X, inner.Y, Math.Max(2, inner.Width), Math.Min(20, Math.Max(2, inner.Height / 3))),
+                       Color.FromArgb(40, 40, 36, 20), Color.FromArgb(0, 40, 36, 20), 90f))
+            {
+                g.FillRectangle(aoTop, inner.X, inner.Y, inner.Width, Math.Min(20, inner.Height / 3));
+            }
+            // 铝框镜面高光（上沿窄亮带）
+            using (LinearGradientBrush spec = new LinearGradientBrush(
+                       new Rectangle(r.X, r.Y, Math.Max(2, r.Width), 7),
+                       Color.FromArgb(120, 255, 255, 242), Color.FromArgb(0, 255, 255, 242), 90f))
+            {
+                g.FillRectangle(spec, r.X + 2, r.Y + 1, r.Width - 4, 6);
+            }
+            // 边角掉漆：露出底漆 / 铝底
+            using (SolidBrush chip = new SolidBrush(Color.FromArgb(80, 122, 114, 90)))
+            {
+                g.FillEllipse(chip, inner.X - 1, inner.Y - 1, 11, 7);
+                g.FillEllipse(chip, inner.Right - 10, inner.Bottom - 6, 11, 7);
             }
             // 顶部高光 + 边角磨损（搪瓷面板的层次感）
             using (Pen topHi = new Pen(Color.FromArgb(55, 240, 234, 200)))
@@ -340,7 +391,7 @@ namespace MediaAudioExtractor
             Rectangle body = new Rectangle(area.X, area.Y, area.Width - 2, area.Height - 2);
             using (LinearGradientBrush lb = new LinearGradientBrush(
                        new Rectangle(body.X - 4, body.Y - 4, body.Width + 8, body.Height + 8),
-                       Color.FromArgb(96, 54, 38), Color.FromArgb(36, 18, 12), 55f))
+                       Color.FromArgb(74, 44, 30), Color.FromArgb(24, 12, 8), 55f))
             {
                 g.FillEllipse(lb, body);
             }
@@ -351,12 +402,17 @@ namespace MediaAudioExtractor
                 int y1 = body.Y + body.Height / 2 + (int)Math.Round(Math.Sin(ang) * (body.Height / 2.0 - 3));
                 int x2 = body.X + body.Width / 2 + (int)Math.Round(Math.Cos(ang) * (body.Width / 2.0 - 1));
                 int y2 = body.Y + body.Height / 2 + (int)Math.Round(Math.Sin(ang) * (body.Height / 2.0 - 1));
-                g.DrawLine(RidgePen, x1, y1, x2, y2);
+                g.DrawLine(i % 2 == 0 ? RidgePen : RidgeLightPen, x1, y1, x2, y2);
+            }
+            // 圆顶主高光弧
+            using (Pen dome = new Pen(Color.FromArgb(85, 255, 240, 220), 2f))
+            {
+                g.DrawArc(dome, body.X + 3, body.Y + 3, body.Width - 6, body.Height - 6, 200, 70);
             }
             Rectangle inner = new Rectangle(body.X + 5, body.Y + 5, body.Width - 10, body.Height - 10);
             using (LinearGradientBrush lb2 = new LinearGradientBrush(
                        new Rectangle(inner.X, inner.Y, Math.Max(2, inner.Width), Math.Max(2, inner.Height)),
-                       Color.FromArgb(84, 46, 32), Color.FromArgb(30, 14, 10), 60f))
+                       Color.FromArgb(66, 38, 26), Color.FromArgb(20, 10, 6), 60f))
             {
                 g.FillEllipse(lb2, inner);
             }
@@ -461,10 +517,40 @@ namespace MediaAudioExtractor
         // ---------------- 喇叭罩 ----------------
         private static Bitmap _grilleCache;
         private static Size _grilleSize;
+        private static Bitmap _grilleAsset;
+        private static bool _grilleAssetTried;
+
+        /// <summary>内嵌的离线烘焙资源（assets/ui/*.png）；缺失时返回 null 走程序化绘制。</summary>
+        private static Bitmap GrilleAsset()
+        {
+            if (_grilleAssetTried) { return _grilleAsset; }
+            _grilleAssetTried = true;
+            try
+            {
+                using (System.IO.Stream st = typeof(KxPaint).Assembly.GetManifestResourceStream("ui/grille.png"))
+                {
+                    if (st != null)
+                    {
+                        using (Image img = Image.FromStream(st)) { _grilleAsset = new Bitmap(img); }
+                    }
+                }
+            }
+            catch (Exception) { _grilleAsset = null; }
+            return _grilleAsset;
+        }
 
         public static void Grille(Graphics g, Rectangle r)
         {
             if (r.Width < 10 || r.Height < 10) { return; }
+            Bitmap baked = GrilleAsset();
+            if (baked != null)
+            {
+                InterpolationMode old = g.InterpolationMode;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(baked, r);
+                g.InterpolationMode = old;
+                return;
+            }
             if (_grilleCache == null || _grilleSize != r.Size)
             {
                 if (_grilleCache != null) { _grilleCache.Dispose(); }
@@ -502,7 +588,7 @@ namespace MediaAudioExtractor
                     g.FillEllipse(mb, mr);
                 }
                 using (SolidBrush hole = new SolidBrush(Color.FromArgb(220, 8, 10, 8)))
-                using (Pen rim = new Pen(Color.FromArgb(60, 150, 154, 120)))
+                using (Pen rim = new Pen(Color.FromArgb(70, 160, 164, 128)))
                 {
                     for (int rad = 4; rad < mesh - 2; rad += 5)
                     {
@@ -513,6 +599,8 @@ namespace MediaAudioExtractor
                             int x = cx + (int)Math.Round(Math.Cos(rr) * rad);
                             int y = cy + (int)Math.Round(Math.Sin(rr) * rad);
                             g.FillEllipse(hole, x - 1, y - 1, 2.4f, 2.4f);
+                            // 孔口下缘的受光边，让穿孔有深度
+                            g.DrawArc(rim, x - 1.4f, y - 0.6f, 2.8f, 2.8f, 20, 140);
                         }
                     }
                 }
