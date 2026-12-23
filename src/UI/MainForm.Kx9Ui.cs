@@ -549,7 +549,7 @@ namespace MediaAudioExtractor
         /// <summary>F1 帮助模式：压暗全屏并描边所有可交互区域。</summary>
         private void PaintHelp(Graphics g)
         {
-            using (SolidBrush dim = new SolidBrush(Color.FromArgb(165, 8, 12, 6)))
+            using (SolidBrush dim = new SolidBrush(Color.FromArgb(175, 8, 11, 13)))
             {
                 g.FillRectangle(dim, ClientRectangle);
             }
@@ -580,7 +580,7 @@ namespace MediaAudioExtractor
             string hint = "琥珀色描边 = 可点击 / 可拖动 · 按 F1 或点击任意处退出";
             Size sz = TextRenderer.MeasureText(g, hint, Kx9.Ui9);
             Rectangle box = new Rectangle((Width - sz.Width) / 2 - 12, Height - 66, sz.Width + 24, 30);
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(225, 24, 32, 24))) { g.FillRectangle(bg, box); }
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(232, 27, 33, 36))) { g.FillRectangle(bg, box); }
             using (Pen bp = new Pen(Kx9.Amber)) { g.DrawRectangle(bp, box); }
             Kx9.CenterText(g, hint, Kx9.Ui9, Kx9.Amber, box);
         }
@@ -604,14 +604,14 @@ namespace MediaAudioExtractor
             DrawTrimCaption(g);
 
             // ---- SOURCE ----
-            KxPaint.Key(g, R("paste"), "粘贴", KxKeyKind.Plastic, _txtUrl.Enabled, false, _pressed == "paste");
+            KxPaint.Key(g, R("paste"), "粘贴", KxKeyKind.Load, _txtUrl.Enabled, false, _pressed == "paste");
             KxPaint.Key(g, R("download"), _downloadLabel, KxKeyKind.Plastic, _downloadEnabled, false, _pressed == "download");
             if (_videoVisible)
             {
                 KxPaint.Key(g, R("video"), "下载视频", KxKeyKind.Plastic, _videoEnabled, false, _pressed == "video");
             }
             KxPaint.Key(g, R("cancel"), "取消", KxKeyKind.Plastic, _cancelEnabled, false, _pressed == "cancel");
-            KxPaint.Key(g, R("browse"), "浏览…", KxKeyKind.Plastic, _txtOut.Enabled, false, _pressed == "browse");
+            KxPaint.Key(g, R("browse"), "浏览…", KxKeyKind.Load, _txtOut.Enabled, false, _pressed == "browse");
             KxPaint.Selector(g, R("selQuality"), _cmbQuality.Text, "", _cmbQuality.Enabled);
 
             // ---- SHAPING ----
@@ -620,8 +620,8 @@ namespace MediaAudioExtractor
             KxPaint.Knob(g, R("knobTrim"), "TRIM", _knobTrimValue, true);
 
             // ---- 走纸区 ----
-            KxPaint.Key(g, R("tabWave"), "WAVEFORM", KxKeyKind.Amber, true, !_tabChart, _pressed == "tabWave");
-            KxPaint.Key(g, R("tabChart"), "CHART", KxKeyKind.Plastic, true, _tabChart, _pressed == "tabChart");
+            KxPaint.Key(g, R("tabWave"), "WAVEFORM", KxKeyKind.Segment, true, !_tabChart, _pressed == "tabWave");
+            KxPaint.Key(g, R("tabChart"), "CHART", KxKeyKind.Segment, true, _tabChart, _pressed == "tabChart");
             KxPaint.Key(g, R("markStart"), "起点=播放头", KxKeyKind.Plastic, _markStartEnabled, false, _pressed == "markStart");
             KxPaint.Key(g, R("markEnd"), "终点=播放头", KxKeyKind.Plastic, _markEndEnabled, false, _pressed == "markEnd");
             KxPaint.Key(g, R("zoomOut"), "缩小", KxKeyKind.Plastic, true, false, _pressed == "zoomOut");
@@ -653,7 +653,7 @@ namespace MediaAudioExtractor
             }
             KxPaint.Selector(g, R("selBitrate"), _cmbBitrate.Text, "BITRATE", _cmbBitrate.Enabled);
             KxPaint.Key(g, R("openDir"), "打开文件夹", KxKeyKind.Plastic, true, false, _pressed == "openDir");
-            KxPaint.Key(g, R("export"), "⤓ 导出选区", KxKeyKind.Red, _exportEnabled, false, _pressed == "export");
+            KxPaint.Key(g, R("export"), "⤓ 导出选区", KxKeyKind.Execute, _exportEnabled, false, _pressed == "export");
 
             // ---- MONITOR ----
             KxPaint.Vu(g, _rcVuL, "L", _vuLShown);
@@ -776,12 +776,12 @@ namespace MediaAudioExtractor
         }
         private static void Caption(Graphics g, string text, int x, int y)
         {
-            TextRenderer.DrawText(g, text, Kx9.Ui8, new Point(x, y), Kx9.PanelText, TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, text, Kx9.Ui8, new Point(x, y), Kx9.Stencil, TextFormatFlags.NoPrefix);
         }
 
         private static void Caption(Graphics g, string text, int x, int y, int w)
         {
-            TextRenderer.DrawText(g, text, Kx9.Ui8, new Rectangle(x, y, w, 20), Kx9.PanelText,
+            TextRenderer.DrawText(g, text, Kx9.Ui8, new Rectangle(x, y, w, 20), Kx9.Stencil,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
@@ -789,19 +789,19 @@ namespace MediaAudioExtractor
         {
             Size sz = TextRenderer.MeasureText(g, text, Kx9.Stencil8);
             TextRenderer.DrawText(g, text, Kx9.Stencil8, new Point(right - sz.Width, y),
-                Kx9.PanelText, TextFormatFlags.NoPrefix);
+                Kx9.Stencil, TextFormatFlags.NoPrefix);
         }
 
         private static void CenterCaption(Graphics g, string text, Rectangle r)
         {
-            Kx9.CenterText(g, text, Kx9.Stencil8, Kx9.PanelText, r);
+            Kx9.CenterText(g, text, Kx9.Stencil8, Kx9.Stencil, r);
         }
 
         /// <summary>传输键下方的钢印功能标签。</summary>
         private static void KeyCaption(Graphics g, Rectangle key, string text)
         {
             if (key == Rectangle.Empty) { return; }
-            Kx9.CenterText(g, text, Kx9.Stencil8, Color.FromArgb(96, 94, 70),
+            Kx9.CenterText(g, text, Kx9.Stencil8, Color.FromArgb(125, 137, 143),
                 new Rectangle(key.X, key.Bottom + 1, key.Width, 13));
         }
 
@@ -825,21 +825,29 @@ namespace MediaAudioExtractor
 
         private static void KxLampPaint(Graphics g, Rectangle r, bool on, Color color)
         {
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             if (on)
             {
-                using (SolidBrush glow = new SolidBrush(Color.FromArgb(70, color)))
+                using (SolidBrush glow = new SolidBrush(Color.FromArgb(55, color)))
                 {
-                    g.FillEllipse(glow, r.X - 2, r.Y - 2, r.Width + 4, r.Height + 4);
+                    Kx9.FillRound(g, Rectangle.Inflate(r, 1, 1), 3, glow);
                 }
             }
-            using (SolidBrush b = new SolidBrush(on ? color : Color.FromArgb(66, 66, 52)))
+            Color top = on ? Color.FromArgb(Math.Min(255, color.R + 44), Math.Min(255, color.G + 44), Math.Min(255, color.B + 44))
+                           : Color.FromArgb(23, 27, 29);
+            Color bot = on ? Color.FromArgb((int)(color.R * 0.62), (int)(color.G * 0.62), (int)(color.B * 0.62))
+                           : Color.FromArgb(17, 21, 23);
+            using (LinearGradientBrush b = new LinearGradientBrush(
+                       new Rectangle(r.X, r.Y, Math.Max(2, r.Width), Math.Max(2, r.Height)), top, bot, 90f))
             {
-                g.FillEllipse(b, r);
+                Kx9.FillRound(g, r, 2, b);
             }
-            using (Pen p = new Pen(Color.FromArgb(on ? 240 : 90, 20, 20, 14)))
+            using (Pen p = new Pen(on ? Color.FromArgb(220, 20, 14, 8) : Color.FromArgb(180, 9, 12, 14)))
             {
-                g.DrawEllipse(p, r);
+                Kx9.DrawRound(g, r, 2, p);
             }
+            g.SmoothingMode = old;
         }
 
         private void DrawTimeText(Graphics g)
@@ -873,13 +881,13 @@ namespace MediaAudioExtractor
             Rectangle track = _rcLogScroll;
             if (track.Width < 4 || track.Height < 8) { return; }
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (SolidBrush tb = new SolidBrush(Color.FromArgb(44, 50, 36)))
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(20, 25, 28)))
             {
-                Kx9.FillRound(g, track, 3, tb);
+                Kx9.FillRound(g, track, 2, tb);
             }
-            using (Pen tp = new Pen(Color.FromArgb(92, 86, 62)))
+            using (Pen tp = new Pen(Color.FromArgb(10, 13, 15)))
             {
-                Kx9.DrawRound(g, track, 3, tp);
+                Kx9.DrawRound(g, track, 2, tp);
             }
             int first = 0;
             try { first = (int)SendMessage(_txtLog.Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero); }
@@ -904,13 +912,13 @@ namespace MediaAudioExtractor
             }
             Rectangle thumb = new Rectangle(track.X + 2, thumbY, Math.Max(2, track.Width - 4), thumbH);
             bool active = _logDragging || _hover == "logScroll";
-            Color tc = maxFirst <= 0 ? Color.FromArgb(96, 100, 76)
-                     : active ? Kx9.Amber : Color.FromArgb(154, 158, 114);
+            Color tc = maxFirst <= 0 ? Color.FromArgb(70, 82, 88)
+                     : active ? Kx9.Amber : Color.FromArgb(139, 151, 157);
             using (SolidBrush sb = new SolidBrush(tc))
             {
                 Kx9.FillRound(g, thumb, 2, sb);
             }
-            using (Pen th = new Pen(Color.FromArgb(maxFirst <= 0 ? 40 : 120, 246, 240, 196)))
+            using (Pen th = new Pen(Color.FromArgb(maxFirst <= 0 ? 20 : 90, 255, 255, 255)))
             {
                 g.DrawLine(th, thumb.X + 1, thumb.Y + 1, thumb.Right - 2, thumb.Y + 1);
             }
@@ -954,7 +962,7 @@ namespace MediaAudioExtractor
             float s = _layoutScale;
             Rectangle r = new Rectangle(_rcSource.X + Px(10, s), _rcSource.Y + Px(230, s),
                                         _rcSource.Width - Px(20, s), Px(16, s));
-            using (SolidBrush tb = new SolidBrush(Color.FromArgb(38, 44, 32))) { g.FillRectangle(tb, r); }
+            using (SolidBrush tb = new SolidBrush(Color.FromArgb(20, 25, 28))) { g.FillRectangle(tb, r); }
             if (_progressMarquee)
             {
                 int w = Math.Max(40, r.Width / 4);
@@ -967,7 +975,7 @@ namespace MediaAudioExtractor
                 int w = (int)Math.Round(r.Width * (_progress / 100.0));
                 using (SolidBrush b = new SolidBrush(Kx9.Amber)) { g.FillRectangle(b, r.X, r.Y, w, r.Height); }
             }
-            using (Pen p = new Pen(Color.FromArgb(96, 102, 78))) { g.DrawRectangle(p, r); }
+            using (Pen p = new Pen(Color.FromArgb(10, 13, 15))) { g.DrawRectangle(p, r); }
         }
 
         private void DrawTrimCaption(Graphics g)
@@ -977,14 +985,14 @@ namespace MediaAudioExtractor
             Rectangle sl = new Rectangle(_rcExport.X + Px(446, s), _rcExport.Y + Px(31, s),
                 Math.Max(40, _rcExport.Width - Px(458, s)), Px(18, s));
             TextRenderer.DrawText(g, _selLenText, Kx9.Ui8, sl,
-                Color.FromArgb(104, 100, 74),
+                Color.FromArgb(139, 151, 157),
                 TextFormatFlags.NoPrefix | TextFormatFlags.Right | TextFormatFlags.VerticalCenter |
                 TextFormatFlags.EndEllipsis);
             Rectangle ex = R("export");
             TextRenderer.DrawText(g, _exportStatus, Kx9.Ui8,
                 new Rectangle(_rcExport.X + Px(12, s), _rcExport.Y + Px(94, s),
                               Math.Max(80, ex.Left - Px(12, s) - Px(10, s) - _rcExport.X), 20),
-                Color.FromArgb(112, 108, 82), TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                Kx9.Stencil, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
         // ================= 鼠标路由 =================

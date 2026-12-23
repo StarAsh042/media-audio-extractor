@@ -68,7 +68,7 @@ namespace MediaAudioExtractor
             t.Dark = true;
             t.FormBack = Kx9.Case;
             t.Text = Kx9.PanelText;
-            t.Muted = Color.FromArgb(92, 88, 66);
+            t.Muted = Color.FromArgb(139, 151, 157);
             t.Accent = Kx9.Amber;
             t.InputBack = Kx9.Display;
             t.InputBorder = Kx9.DisplayEdge;
@@ -78,16 +78,16 @@ namespace MediaAudioExtractor
             t.WaveBack = Kx9.Paper;
             t.WaveBar = Kx9.Ink;
             t.Ruler = Kx9.PaperLine;
-            t.RulerText = Color.FromArgb(96, 88, 62);
+            t.RulerText = Color.FromArgb(92, 76, 52);
             t.SelEdge = Kx9.Orange;
             t.Handle = Kx9.Orange;
             t.Playhead = Kx9.PlayRed;
             t.ProgressBar = Kx9.Amber;
-            t.ProgressTrack = Color.FromArgb(38, 44, 32);
-            t.ProgressBorder = Color.FromArgb(96, 102, 78);
-            t.DimAlpha = 40;
-            t.DimColor = Color.FromArgb(120, 110, 76);
-            t.SelFillAlpha = 42;
+            t.ProgressTrack = Color.FromArgb(20, 25, 28);
+            t.ProgressBorder = Color.FromArgb(10, 13, 15);
+            t.DimAlpha = 118;
+            t.DimColor = Color.FromArgb(225, 219, 204);
+            t.SelFillAlpha = 18;
             return t;
         }
 
