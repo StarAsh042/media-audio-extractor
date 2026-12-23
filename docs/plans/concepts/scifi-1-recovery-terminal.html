@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sci-Fi Concept 1 - Recovery Terminal</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1600px;height:1000px;overflow:hidden}
+  body{font-family:"Bahnschrift","Segoe UI","Microsoft YaHei UI",sans-serif;background:#04070A;color:#C9E8D2;position:relative}
+  .mono{font-family:"Cascadia Mono","Consolas",monospace}
+  .stars{position:absolute;inset:0;opacity:.5;background-image:
+    radial-gradient(1px 1px at 12% 22%,#BFEAD2 50%,transparent 51%),
+    radial-gradient(1px 1px at 72% 14%,#9FE8C0 50%,transparent 51%),
+    radial-gradient(1.5px 1.5px at 42% 68%,#E8FFF1 50%,transparent 51%),
+    radial-gradient(1px 1px at 88% 52%,#9FE8C0 50%,transparent 51%),
+    radial-gradient(1px 1px at 26% 84%,#BFEAD2 50%,transparent 51%),
+    radial-gradient(1.5px 1.5px at 62% 38%,#FFFFFF 50%,transparent 51%);
+    background-size:340px 280px,420px 360px,300px 300px,380px 320px,460px 380px,520px 420px;background-repeat:repeat}
+  .glow{position:absolute;width:900px;height:700px;left:-240px;top:-260px;border-radius:50%;background:radial-gradient(closest-side,rgba(61,255,139,.10),transparent);filter:blur(30px)}
+  .scan{position:absolute;inset:0;z-index:9;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.20) 0 1px,transparent 1px 3px);opacity:.45}
+  .vignette{position:absolute;inset:0;z-index:8;pointer-events:none;background:radial-gradient(120% 90% at 50% 40%,transparent 55%,rgba(0,0,0,.55))}
+  .app{position:relative;z-index:2;height:100%;padding:22px 30px 24px;display:flex;flex-direction:column;gap:18px}
+  .top{display:flex;align-items:center;justify-content:space-between;padding:0 2px}
+  .brand{display:flex;align-items:center;gap:13px}
+  .hex{width:38px;height:38px;position:relative;display:flex;align-items:center;justify-content:center}
+  .hex::before{content:"";position:absolute;inset:0;background:#0C1710;border:1px solid #3D7A54;clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%)}
+  .hex::after{content:"";position:absolute;inset:5px;border:1px solid #6DFFA0;opacity:.8;clip-path:polygon(50% 0,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%)}
+  .hex svg{position:relative;z-index:1;width:15px;height:15px}
+  .brand .n{font-size:16px;letter-spacing:.16em;font-weight:650;color:#E4FFF0}
+  .brand .s{font-family:"Cascadia Mono",monospace;font-size:9.5px;letter-spacing:.22em;color:#4F8C65;margin-top:3px}
+  .steps{display:flex;gap:10px;align-items:center}
+  .step{padding:7px 12px;border:1px solid transparent;font-family:"Cascadia Mono",monospace;font-size:10.5px;letter-spacing:.12em;color:#467357;display:flex;gap:8px;align-items:center}
+  .step b{font-weight:700;opacity:.65}
+  .step.on{color:#B9FFD0;border-color:#2B5A3D;background:rgba(30,90,52,.18);box-shadow:0 0 18px rgba(61,255,139,.08) inset}
+  .step.on b{color:#6DFFA0;opacity:1}
+  .topright{display:flex;align-items:center;gap:18px;font-family:"Cascadia Mono",monospace;font-size:10px;letter-spacing:.1em;color:#4F8C65}
+  .rec{display:flex;align-items:center;gap:7px;color:#FF8E7A}
+  .rec i{width:7px;height:7px;border-radius:50%;background:#FF5C5C;box-shadow:0 0 10px #FF5C5C;display:block;animation:none}
+  .win{display:flex;gap:16px;color:#467357;font-size:12px}
+  .main{flex:1;display:grid;grid-template-columns:336px 1fr;gap:16px;min-height:0}
+  .panel{position:relative;background:linear-gradient(180deg,rgba(11,18,13,.94),rgba(6,10,8,.96));border:1px solid #1F3B2A;box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 60px rgba(40,150,85,.035) inset}
+  .panel::before,.panel::after{content:"";position:absolute;width:14px;height:14px;pointer-events:none;z-index:2}
+  .panel::before{top:-1px;left:-1px;border-top:2px solid #6DFFA0;border-left:2px solid #6DFFA0}
+  .panel::after{bottom:-1px;right:-1px;border-bottom:2px solid #6DFFA0;border-right:2px solid #6DFFA0}
+  .left{display:flex;flex-direction:column;gap:14px;min-height:0}
+  .src{padding:19px 18px 17px}
+  .kicker{font-family:"Cascadia Mono",monospace;font-size:9.5px;letter-spacing:.2em;color:#4F8C65;text-transform:uppercase;display:flex;justify-content:space-between;align-items:center}
+  .kicker span{color:#2E5A40}
+  .src h2{font-size:16px;font-weight:600;letter-spacing:.06em;color:#E4FFF0;margin:9px 0 13px;text-transform:uppercase}
+  .input{display:flex;align-items:center;gap:9px;height:44px;padding:0 0 0 12px;background:#050907;border:1px solid #264A34;box-shadow:0 0 0 3px rgba(61,255,139,.04) inset}
+  .input .txt{flex:1;font-family:"Cascadia Mono",monospace;font-size:11.5px;color:#8FBEA2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .input .btn{height:100%;padding:0 14px;display:flex;align-items:center;background:#14311F;border-left:1px solid #2F6042;color:#8CFFB5;font-family:"Cascadia Mono",monospace;font-size:10.5px;letter-spacing:.12em;font-weight:700;white-space:nowrap}
+  .chips{display:flex;gap:7px;margin-top:12px}
+  .chip{padding:6px 10px;border:1px solid #24402E;background:#07100A;color:#5F9675;font-family:"Cascadia Mono",monospace;font-size:10px;letter-spacing:.1em}
+  .chip.sel{background:#153A23;border-color:#4FBF78;color:#B9FFD0;box-shadow:0 0 12px rgba(61,255,139,.12)}
+  .kv{margin-top:15px;border-top:1px solid #1B3324;padding-top:12px;display:flex;flex-direction:column;gap:8px}
+  .kvrow{display:flex;justify-content:space-between;font-family:"Cascadia Mono",monospace;font-size:10.5px;letter-spacing:.04em;color:#4F8C65}
+  .kvrow b{color:#B9DCC7;font-weight:600}
+  .kvrow b.g{color:#6DFFA0}
+  .override{padding:15px 16px;display:flex;gap:12px;align-items:center;border-color:#3A3420;background:linear-gradient(180deg,rgba(26,22,11,.94),rgba(14,12,7,.96))}
+  .override::before,.override::after{border-color:#FFB454}
+  .keys{display:flex;gap:3px;flex:none}
+  .keys span{width:24px;height:26px;display:flex;align-items:center;justify-content:center;background:#2A210F;border:1px solid #7A5C25;color:#FFD08A;font-family:"Cascadia Mono",monospace;font-size:13px;font-weight:700;box-shadow:0 0 14px rgba(255,180,84,.12)}
+  .override p{font-family:"Cascadia Mono",monospace;font-size:10px;line-height:1.55;color:#9C8659;letter-spacing:.02em}
+  .override p b{color:#FFD08A;font-weight:700}
+  .spacer{flex:1}
+  .status{padding:12px 15px;display:flex;align-items:center;gap:10px;font-family:"Cascadia Mono",monospace;font-size:10px;letter-spacing:.06em;color:#4F8C65}
+  .status .dot{width:7px;height:7px;border-radius:50%;background:#6DFFA0;box-shadow:0 0 10px rgba(109,255,160,.8)}
+  .status b{color:#A9E7BE;font-weight:600}
+  .right{display:flex;flex-direction:column;gap:14px;min-height:0}
+  .scope{flex:1;display:flex;flex-direction:column;min-height:0;padding:17px 20px 15px;overflow:hidden}
+  .scope::before,.scope::after{border-color:#6DFFA0}
+  .scope-head{display:flex;justify-content:space-between;align-items:flex-start;position:relative;z-index:1}
+  .file .k{font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.18em;color:#4F8C65;margin-bottom:5px}
+  .file .n{font-size:15px;letter-spacing:.08em;color:#E4FFF0;font-weight:600;text-transform:uppercase}
+  .file .s{font-family:"Cascadia Mono",monospace;font-size:9.5px;letter-spacing:.08em;color:#4F8C65;margin-top:4px}
+  .stats{display:flex;gap:8px}
+  .stat{border:1px solid #24402E;background:#060B08;padding:7px 11px;text-align:right;min-width:92px}
+  .stat .v{font-family:"Cascadia Mono",monospace;font-size:12.5px;color:#B9FFD0;letter-spacing:.03em;font-weight:600}
+  .stat .l{font-family:"Cascadia Mono",monospace;font-size:8.5px;letter-spacing:.16em;color:#3F7352;margin-top:3px}
+  .stat.amber{border-color:#5A4620;background:#100D07}
+  .stat.amber .v{color:#FFC46B}
+  .stat.amber .l{color:#8C6E36}
+  .ruler{position:relative;height:26px;margin:14px 2px 0;border-bottom:1px solid #1F3B2A;z-index:1}
+  .tick{position:absolute;bottom:0;width:1px;background:#1F3B2A}
+  .tick.major{height:9px;background:#3F7352}
+  .tick.minor{height:4px}
+  .tlabel{position:absolute;bottom:11px;font-family:"Cascadia Mono",monospace;font-size:9px;color:#3F7352;transform:translateX(-50%)}
+  .wavewrap{flex:1;position:relative;margin:0 2px;min-height:0;z-index:1;background:
+    linear-gradient(90deg,rgba(31,59,42,.35) 1px,transparent 1px) 0 0/10% 100%,
+    linear-gradient(0deg,rgba(31,59,42,.22) 1px,transparent 1px) 0 0/100% 25%,
+    #050907;
+    border:1px solid #16281D;border-top:none}
+  .wavelane{position:absolute;inset:0}
+  .selzone{position:absolute;top:0;bottom:0;left:24%;width:58%;background:linear-gradient(180deg,rgba(61,255,139,.13),rgba(61,255,139,.035));border-left:1px solid rgba(109,255,160,.5);border-right:1px solid rgba(109,255,160,.5)}
+  .selzone::before,.selzone::after{content:"";position:absolute;left:-1px;right:-1px;height:10px;border-left:2px solid #6DFFA0;border-right:2px solid #6DFFA0}
+  .selzone::before{top:0;border-top:2px solid #6DFFA0}
+  .selzone::after{bottom:0;border-bottom:2px solid #6DFFA0}
+  .dim{position:absolute;top:0;bottom:0;background:rgba(2,5,3,.62)}
+  .dim.l{left:0;width:24%}.dim.r{left:82%;right:0}
+  svg.wave{position:absolute;inset:0;width:100%;height:100%}
+  .handle{position:absolute;top:-10px;bottom:-10px;width:34px;margin-left:-17px;z-index:4;display:flex;flex-direction:column;align-items:center}
+  .handle .cap{width:13px;height:9px;background:#FFB454;box-shadow:0 0 12px rgba(255,180,84,.6);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);flex:none}
+  .handle .line{flex:1;width:1.5px;background:linear-gradient(180deg,#FFB454,#8C5A1E);box-shadow:0 0 10px rgba(255,180,84,.35)}
+  .playhead{position:absolute;top:-6px;bottom:-6px;left:58%;width:1px;background:#E4FFF0;z-index:3;box-shadow:0 0 10px rgba(228,255,240,.5)}
+  .playhead::before{content:"";position:absolute;top:-5px;left:-4px;border:5px solid transparent;border-top-color:#E4FFF0;border-bottom:none}
+  .scope-foot{display:flex;justify-content:space-between;align-items:center;margin-top:13px;padding-top:12px;border-top:1px solid #1B3324;position:relative;z-index:1}
+  .transport{display:flex;align-items:center;gap:9px}
+  .iconbtn{height:30px;padding:0 11px;display:flex;align-items:center;justify-content:center;border:1px solid #264A34;background:#07100A;color:#8FBEA2;font-family:"Cascadia Mono",monospace;font-size:10px;letter-spacing:.06em}
+  .iconbtn.play{background:#153A23;border-color:#4FBF78;color:#B9FFD0;box-shadow:0 0 18px rgba(61,255,139,.16)}
+  .time{font-family:"Cascadia Mono",monospace;font-size:11.5px;color:#B9DCC7;letter-spacing:.04em}
+  .time span{color:#3F7352}
+  .tools{display:flex;gap:6px}
+  .tool{padding:6px 9px;border:1px solid #24402E;background:#060B08;font-family:"Cascadia Mono",monospace;font-size:9px;letter-spacing:.08em;color:#5F9675}
+  .tool.hot{border-color:#5A4620;color:#FFC46B;background:#100D07}
+  .dock{padding:14px 17px;display:flex;align-items:center;gap:13px}
+  .fmt{display:flex;align-items:center;gap:9px}
+  .fmt .kicker{white-space:nowrap}
+  .seg{display:flex;border:1px solid #24402E;background:#050907}
+  .seg button{all:unset;padding:8px 10px;font-family:"Cascadia Mono",monospace;font-size:10px;letter-spacing:.06em;color:#4F8C65;border-right:1px solid #16281D;cursor:pointer}
+  .seg button:last-child{border-right:none}
+  .seg button.on{background:#153A23;color:#B9FFD0;box-shadow:0 0 14px rgba(61,255,139,.12) inset}
+  .seg button.on small{color:#6DFFA0;font-size:8px;margin-left:4px}
+  .fname{flex:1;height:34px;display:flex;align-items:center;gap:7px;background:#050907;border:1px solid #24402E;padding:0 11px;font-family:"Cascadia Mono",monospace;font-size:10.5px;color:#8FBEA2;min-width:0}
+  .fname .ext{color:#4F8C65;font-size:10px}
+  .ghost{height:34px;padding:0 12px;display:flex;align-items:center;border:1px solid #264A34;color:#8FBEA2;font-family:"Cascadia Mono",monospace;font-size:9.5px;letter-spacing:.08em;white-space:nowrap}
+  .cta{height:38px;padding:0 17px;display:flex;align-items:center;gap:10px;background:#6DFFA0;color:#03130A;font-family:"Cascadia Mono",monospace;font-size:11px;letter-spacing:.1em;font-weight:800;white-space:nowrap;clip-path:polygon(9px 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%,0 9px);box-shadow:0 0 26px rgba(61,255,139,.25)}
+  .cta kbd{font-family:"Cascadia Mono",monospace;font-size:9px;background:rgba(3,19,10,.18);padding:2px 5px;border:1px solid rgba(3,19,10,.3)}
+  .footline{display:flex;justify-content:space-between;font-family:"Cascadia Mono",monospace;font-size:8.5px;letter-spacing:.14em;color:#2E5A40;padding:0 2px}
+  .footline b{color:#4F8C65;font-weight:500}
+</style></head>
+<body>
+<div class="stars"></div><div class="glow"></div><div class="scan"></div><div class="vignette"></div>
+<div class="app">
+  <div class="top">
+    <div class="brand">
+      <div class="hex"><svg viewBox="0 0 24 24" fill="none"><path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 10v4" stroke="#6DFFA0" stroke-width="2.2" stroke-linecap="square"/></svg></div>
+      <div><div class="n">KX-9 AUDIO RECOVERY</div><div class="s">SIGNAL INTELLIGENCE DIVISION / TERMINAL 04</div></div>
+    </div>
+    <div class="steps">
+      <div class="step"><b>01</b>ACQUIRE</div>
+      <div class="step on"><b>02</b>ISOLATE</div>
+      <div class="step"><b>03</b>EXTRACT</div>
+    </div>
+    <div class="topright">
+      <span class="rec"><i></i>REC 00:14:22</span>
+      <span>SECTOR 7G / CLEARANCE 04</span>
+      <span class="win">&#8211; &#9633; &#10005;</span>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="left">
+      <div class="panel src">
+        <div class="kicker">Signal source <span>CH-7741</span></div>
+        <h2>Intercept a transmission</h2>
+        <div class="input">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4F8C65" stroke-width="2" stroke-linecap="square"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+          <span class="txt">frontier-net/video/BV1xx411c7mD</span>
+          <span class="btn">INTERCEPT</span>
+        </div>
+        <div class="chips"><span class="chip sel">MAX</span><span class="chip">128K</span><span class="chip">64K</span></div>
+        <div class="kv">
+          <div class="kvrow"><span>DURATION</span><b>12:48</b></div>
+          <div class="kvrow"><span>ORIGIN</span><b>FRONTIER-NET</b></div>
+          <div class="kvrow"><span>CODEC</span><b class="g">BESTAUDIO / 48K</b></div>
+        </div>
+      </div>
+
+      <div class="panel override">
+        <div class="keys"><span>&#8595;</span><span>&#8595;</span><span>&#8595;</span></div>
+        <p><b>MANUAL OVERRIDE.</b> Triple-down within 1.5 s to pull the full transmission instead of the isolated clip.</p>
+      </div>
+
+      <div class="spacer"></div>
+      <div class="panel status"><span class="dot"></span><span>LINK STABLE &nbsp;/&nbsp; <b>FFMPEG 7.1</b> &nbsp;/&nbsp; CACHE 3.2 GB</span></div>
+    </div>
+
+    <div class="right">
+      <div class="panel scope">
+        <div class="scope-head">
+          <div class="file">
+            <div class="k">SIGNAL ANALYSIS / LIVE</div>
+            <div class="n">FRONTIER_BROADCAST_7741</div>
+            <div class="s">48 kHz &#183; STEREO &#183; BESTAUDIO &#183; CHANNEL 7G</div>
+          </div>
+          <div class="stats">
+            <div class="stat"><div class="v">00:24.350</div><div class="l">IN POINT</div></div>
+            <div class="stat"><div class="v">01:18.900</div><div class="l">OUT POINT</div></div>
+            <div class="stat amber"><div class="v">00:54.550</div><div class="l">SPAN</div></div>
+          </div>
+        </div>
+
+        <div class="ruler" id="ruler"></div>
+        <div class="wavewrap"><div class="wavelane" id="lane"><div class="dim l"></div><div class="selzone"></div><div class="dim r"></div></div></div>
+
+        <div class="scope-foot">
+          <div class="transport">
+            <div class="iconbtn">|&lt;</div>
+            <div class="iconbtn play">&#9654; PLAY</div>
+            <div class="iconbtn">&gt;|</div>
+            <div class="time">00:36.120 <span>/ 00:54.550</span></div>
+          </div>
+          <div class="tools">
+            <div class="tool">SNAP 50MS</div>
+            <div class="tool hot">&#9889; BEAT SCAN</div>
+            <div class="tool">LOOP</div>
+            <div class="tool">&#177;10MS</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel dock">
+        <div class="fmt">
+          <div class="kicker">Output</div>
+          <div class="seg"><button class="on">MP3<small>320K</small></button><button>M4A</button><button>WAV</button><button>FLAC</button><button>OPUS</button></div>
+        </div>
+        <div class="fname"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">FRONTIER_BROADCAST_7741_0m24s-1m18s</span><span class="ext">.MP3</span></div>
+        <div class="ghost">FILTERS</div>
+        <div class="cta">EXECUTE EXTRACTION <kbd>CTRL&#8629;</kbd></div>
+      </div>
+    </div>
+  </div>
+  <div class="footline"><span>SYS 04 &#183; ENCRYPTED CHANNEL &#183; 0x7F3A</span><span><b>NO SIGNAL LOSS</b> &#183; BUFFER 98%</span></div>
+</div>
+
+<script>
+(function(){
+  const ruler=document.getElementById('ruler'), total=14;
+  for(let i=0;i<=total*4;i++){
+    const p=i/(total*4)*100, isMaj=i%8===0, isMid=i%4===0;
+    const t=document.createElement('div'); t.className='tick '+(isMaj?'major':isMid?'mid':'minor'); t.style.left=p+'%'; ruler.appendChild(t);
+    if(isMaj){ const l=document.createElement('div'); l.className='tlabel'; l.style.left=p+'%';
+      const mm=String(Math.floor((24+i)/60)).padStart(2,'0'), ss=String((24+i)%60).padStart(2,'0'); l.textContent=mm+':'+ss; ruler.appendChild(l); }
+  }
+  const lane=document.getElementById('lane');
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('class','wave'); svg.setAttribute('viewBox','0 0 1120 300'); svg.setAttribute('preserveAspectRatio','none');
+  const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
+  defs.innerHTML='<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9CFFC0"/><stop offset=".5" stop-color="#4FE68A"/><stop offset="1" stop-color="#1F8F50"/></linearGradient><filter id="glow"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
+  svg.appendChild(defs);
+  const n=172, bw=3.2, gap=(1120-n*bw)/(n-1); let seed=7; const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
+  for(let i=0;i<n;i++){
+    const x=i*(bw+gap), pos=i/(n-1);
+    const env=0.35+0.3*Math.sin(pos*9.2+1.1)*Math.sin(pos*2.7)+0.22*Math.sin(pos*23+0.4);
+    let a=Math.max(0.08,Math.min(1,env))*(0.45+0.55*rnd());
+    a*=(0.55+0.55*Math.sin(Math.min(1,pos*1.35)*Math.PI));
+    const h=Math.max(4,a*230), inSel=pos>0.24&&pos<0.82;
+    const r=document.createElementNS('http://www.w3.org/2000/svg','rect');
+    r.setAttribute('x',x); r.setAttribute('y',(150-h/2).toFixed(1)); r.setAttribute('width',bw); r.setAttribute('height',h.toFixed(1));
+    r.setAttribute('fill',inSel?'url(#g)':'#245C39');
+    r.setAttribute('opacity',inSel?'1':'.72');
+    if(inSel) r.setAttribute('filter','url(#glow)');
+    svg.appendChild(r);
+  }
+  lane.appendChild(svg);
+  const mk=(left)=>{const h=document.createElement('div');h.className='handle';h.style.left=left+'%';
+    h.innerHTML='<div class="cap"></div><div class="line"></div><div class="cap"></div>';lane.appendChild(h);};
+  mk(24); mk(82);
+  const ph=document.createElement('div'); ph.className='playhead'; ph.style.left='58%'; lane.appendChild(ph);
+})();
+</script>
+</body></html>
