@@ -25,6 +25,9 @@ namespace MediaAudioExtractor
         bool IsPaused { get; }
         double LengthMs { get; }
         double PositionMs { get; }
+        /// <summary>实时输出电平 0..1（左/右声道峰值）；-1 表示该后端拿不到电平。</summary>
+        double MeterLeft { get; }
+        double MeterRight { get; }
         /// <summary>最近一次播放失败的原因（无错误时为空串）。</summary>
         string LastError { get; }
         string Open(string path);

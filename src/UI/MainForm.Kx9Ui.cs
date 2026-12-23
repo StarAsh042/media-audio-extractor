@@ -1468,10 +1468,12 @@ namespace MediaAudioExtractor
             bool preview = _vuPreviewUntil > 0 && now < _vuPreviewUntil;
             bool playing = _player != null && _player.IsPlaying && _wave.HasAudio;
             double targetL = 0;
+            double targetR = 0;
             bool active = false;
             if (preview)
             {
                 targetL = _vuPreviewLevel;
+                targetR = _vuPreviewLevel;
                 active = true;
             }
             else if (playing)
@@ -1480,11 +1482,24 @@ namespace MediaAudioExtractor
                 if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) { sec = 0; }
                 double dur = _session != null && _session.Duration > 0 ? _session.Duration : _wave.Duration;
                 if (dur > 0 && sec > dur) { sec = dur; }
-                targetL = _muted ? 0 : VuLevelAt(sec);
+                // 优先用播放器真实的左右声道电平（waveOut 立体声输出）；
+                // MCI 等拿不到电平的后端回退到波形包络估算。
+                double ml = _player.MeterLeft;
+                double mr = _player.MeterRight;
+                if (ml >= 0 && mr >= 0)
+                {
+                    targetL = _muted ? 0 : Math.Sqrt(Math.Min(1.0, ml));
+                    targetR = _muted ? 0 : Math.Sqrt(Math.Min(1.0, mr));
+                }
+                else
+                {
+                    double level = VuLevelAt(sec);
+                    targetL = _muted ? 0 : level;
+                    targetR = _muted ? 0 : level * 0.86;
+                }
                 active = true;
                 if (!preview) { UpdateLiveSpectrum(sec); }
             }
-            double targetR = targetL * 0.86;
 
             double tauL = targetL > _vuLShown ? VuAttackTau : VuReleaseTau;
             double tauR = targetR > _vuRShown ? VuAttackTau * 1.12 : VuReleaseTau * 1.15;

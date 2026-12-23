@@ -63,6 +63,7 @@
 - **B 站分享链接下载失败**：形如 `https://www.bilibili.com/zh-Hans/video/BV…/?vd_source=…` 的网址此前会失败（视频报「没有找到下载到的视频文件」，音频报「下载失败（yt-dlp 退出码 1）」）。
   原因是 yt-dlp **没有 `/zh-Hans/` 这个路径的 B 站解析器**，只能退回 `[generic]` 通用解析，拿到的唯一「格式」是 `0 html unknown`（整个网页），随后以 `ERROR: The extracted extension ('html') is unusual and will be skipped for safety reasons` 退出。
   现在下载前剔除语言段并交给 `[BiliBili]` 解析器处理；`?p=` 分 P 与 `?vd_source=` 等参数原样保留（前者有语义，后者无害）。已用同一个链接端到端验证：音频（`--full`）与视频（合并成 mp4，2 分 05 秒 / 1260x720）都能正常落地。
+- **VU 表跟随真实立体声电平**：waveOut 播放时直接统计每块立体声 PCM 的左右声道峰值驱动双 VU 表（此前右表只是左表 ×0.86 的假差值）；MCI 播放（WAV）拿不到逐声道电平时回退到波形包络估算。
 - **波形振幅失真**：包络改为按**绝对振幅**计算（此前相对最大值归一化，音量小的片段会被放大成满幅）。
 - **取消后残留**：取消下载 / 导出会终止进程树并清理临时工作区，不再留下半个成品。
 - **暂停 / 继续 / 定位后偶发播放失败**：`waveOutWrite` 返回 `WAVERR_STILLPLAYING(33)`（驱动已播完但缓冲头尚未交回）时不再当作致命错误，而是短暂重试同一缓冲。
