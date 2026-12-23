@@ -29,7 +29,7 @@ namespace MediaAudioExtractor
             _layoutBad = 0;
             string png = OptArg(args, 1);
             StringBuilder report = new StringBuilder();
-            report.AppendLine("主题: KX-9 单主题（固定军机风，不随系统浅色/深色切换）");
+            report.AppendLine("主题: 单主题（固定军机风，不随系统浅色/深色切换）");
 
             MainForm f = new MainForm();
             f.Silent = true;
@@ -646,7 +646,7 @@ namespace MediaAudioExtractor
             sb.AppendLine("界面部件: canvas=" + panels + "  输入控件=" + keys + "  波形=" + displays);
             if (panels < 1 || keys < 8 || displays < 1)
             {
-                sb.AppendLine("  !! KX-9 部件数量不足");
+                sb.AppendLine("  !! 界面部件数量不足");
                 ok = false;
             }
             try

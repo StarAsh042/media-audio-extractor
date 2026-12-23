@@ -643,7 +643,7 @@ namespace MediaAudioExtractor
             using (SolidBrush hb = new SolidBrush(Color.FromArgb(198, _theme.RulerText)))
             using (SolidBrush hbBleed = new SolidBrush(Color.FromArgb(40, _theme.RulerText)))
             {
-                string leftHead = "KX-9 RECORDER · CH 1";
+                string leftHead = "FIELD RECORDER · CH 1";
                 g.DrawString(leftHead, _stencil, hbBleed, Pad + 2.6f, 2.6f);
                 g.DrawString(leftHead, _stencil, hb, Pad + 2, 2);
                 string chart = "CHART 50 mm/s";
