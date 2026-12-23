@@ -431,7 +431,7 @@ namespace MediaAudioExtractor
         private Bitmap _paper;
         private Size _paperSize;
 
-        /// <summary>走纸底色（渐变 + 纤维颗粒 + 边缘老化），按尺寸缓存，避免每帧重画。</summary>
+        /// <summary>走纸底色（渐变 + 内嵌纤维贴图 + 走纸纹 + 斑驳 + 四边嵌入阴影），按尺寸缓存，避免每帧重画。</summary>
         private Bitmap PaperBitmap()
         {
             Rectangle rc = ClientRectangle;
@@ -441,32 +441,92 @@ namespace MediaAudioExtractor
             _paper = new Bitmap(w, h);
             using (Graphics g = Graphics.FromImage(_paper))
             {
-                using (LinearGradientBrush lb = new LinearGradientBrush(
-                           new Rectangle(0, 0, w, h),
-                           Color.FromArgb(223, 214, 179), Color.FromArgb(201, 191, 155), 90f))
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle full = new Rectangle(0, 0, w, h);
+                // 象牙色道林纸：左上受光 → 右下微旧
+                using (LinearGradientBrush lb = new LinearGradientBrush(full,
+                           Color.FromArgb(237, 231, 215), Color.FromArgb(202, 193, 171), 56f))
                 {
-                    g.FillRectangle(lb, new Rectangle(0, 0, w, h));
+                    g.FillRectangle(lb, full);
                 }
+                // 内嵌纸纤维贴图（与机身面板同一套烘焙材质）
+                KxPaint.PaperTexture(g, full);
+                // 左上暖光游走（台灯从左上打来）
+                using (LinearGradientBrush light = new LinearGradientBrush(full,
+                           Color.FromArgb(52, 255, 250, 232), Color.FromArgb(0, 255, 250, 232), 52f))
+                {
+                    g.FillRectangle(light, full);
+                }
+                // 细横向走纸纹：1px 暗线 + 邻行纸白高光，形成压痕
+                using (Pen scan = new Pen(Color.FromArgb(10, 70, 55, 35)))
+                {
+                    for (int y = 0; y < h; y += 4) { g.DrawLine(scan, 0, y, w, y); }
+                }
+                using (Pen scanHi = new Pen(Color.FromArgb(8, 255, 250, 235)))
+                {
+                    for (int y = 2; y < h; y += 4) { g.DrawLine(scanHi, 0, y, w, y); }
+                }
+                // 纸面轻微黄斑（foxing）与粗纤维点
                 Random rnd = new Random(4711);
-                int dots = Math.Max(40, Math.Min(360, w * h / 2600));
-                using (SolidBrush grain = new SolidBrush(Color.FromArgb(10, 120, 104, 68)))
+                int spots = Math.Max(4, Math.Min(14, w * h / 42000));
+                using (SolidBrush spot = new SolidBrush(Color.FromArgb(16, 132, 102, 58)))
+                {
+                    for (int i = 0; i < spots; i++)
+                    {
+                        int sx = rnd.Next(w), sy = rnd.Next(h);
+                        int sr = rnd.Next(12, 40);
+                        for (int k = 0; k < 3; k++)
+                        {
+                            int inset = k * sr / 6;
+                            spot.Color = Color.FromArgb(5 + k * 4, 132, 102, 58);
+                            g.FillEllipse(spot, sx - sr / 2 + inset, sy - sr / 2 + inset,
+                                Math.Max(1, sr - inset * 2), Math.Max(1, sr - inset * 2));
+                        }
+                    }
+                }
+                int dots = Math.Max(40, Math.Min(420, w * h / 2200));
+                using (SolidBrush grain = new SolidBrush(Color.FromArgb(12, 100, 84, 58)))
+                using (SolidBrush grainL = new SolidBrush(Color.FromArgb(15, 255, 251, 238)))
                 {
                     for (int i = 0; i < dots; i++)
                     {
                         int x = rnd.Next(w), y = rnd.Next(h);
-                        g.FillRectangle(grain, x, y, rnd.Next(1, 3), 1);
+                        g.FillRectangle(rnd.NextDouble() < 0.55 ? grain : grainL, x, y, rnd.Next(1, 4), 1);
                     }
                 }
-                int band = Math.Max(2, h / 7);
-                using (LinearGradientBrush edge = new LinearGradientBrush(
-                           new Rectangle(0, h - band, w, band),
-                           Color.FromArgb(0, 120, 100, 60), Color.FromArgb(46, 120, 100, 60), 90f))
+                // 底边暗角 + 右下角受潮泛黄
+                int edgeBand = Math.Min(h, Math.Max(8, h / 5));
+                RectGrad(g, new Rectangle(0, h - edgeBand, w, edgeBand), 90f,
+                         0, 124, 98, 56, 76, 124, 98, 56);
+                using (LinearGradientBrush corner = new LinearGradientBrush(full,
+                           Color.FromArgb(0, 104, 82, 48), Color.FromArgb(40, 104, 82, 48), 52f))
                 {
-                    g.FillRectangle(edge, 0, h - band, w, band);
+                    g.FillRectangle(corner, full);
                 }
+                // 四边内阴影（纸张嵌在机壳窗内，上/左被边框遮挡更深）
+                int topBand = Math.Min(10, Math.Max(1, h));
+                RectGrad(g, new Rectangle(0, 0, w, topBand), 90f, 96, 22, 17, 11, 0, 22, 17, 11);
+                int leftBand = Math.Min(7, Math.Max(1, w));
+                RectGrad(g, new Rectangle(0, 0, leftBand, h), 0f, 66, 22, 17, 11, 0, 22, 17, 11);
+                int rightBand = Math.Min(4, Math.Max(1, w));
+                RectGrad(g, new Rectangle(w - rightBand, 0, rightBand, h), 0f, 0, 22, 17, 11, 46, 22, 17, 11);
+                int botBand = Math.Min(5, Math.Max(1, h));
+                RectGrad(g, new Rectangle(0, h - botBand, w, botBand), 90f, 0, 22, 17, 11, 60, 22, 17, 11);
             }
             _paperSize = rc.Size;
             return _paper;
+        }
+
+        /// <summary>线性透明渐变填充小工具（方向角 0=左→右，90=上→下）。</summary>
+        private static void RectGrad(Graphics g, Rectangle r, float angle,
+                                     int a0, int cr0, int cg0, int cb0, int a1, int cr1, int cg1, int cb1)
+        {
+            if (r.Width < 2 || r.Height < 2) { return; }
+            using (LinearGradientBrush b = new LinearGradientBrush(r,
+                       Color.FromArgb(a0, cr0, cg0, cb0), Color.FromArgb(a1, cr1, cg1, cb1), angle))
+            {
+                g.FillRectangle(b, r);
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -526,47 +586,96 @@ namespace MediaAudioExtractor
             if (w <= 10 || plotBottom <= plotTop) { return; }
 
             // 走纸网格 + 打孔边 + 页眉
-            using (Pen grid = new Pen(_theme.Ruler))
-            using (Pen major = new Pen(Color.FromArgb(130, _theme.Ruler)))
+            Color rk = _theme.Ruler;
+            g.SmoothingMode = SmoothingMode.None;
+            using (Pen micro = new Pen(Color.FromArgb(26, rk.R, rk.G, rk.B)))
+            using (Pen grid = new Pen(Color.FromArgb(62, rk.R, rk.G, rk.B)))
+            using (Pen major = new Pen(Color.FromArgb(128, rk.R, rk.G, rk.B)))
+            using (Pen majorHi = new Pen(Color.FromArgb(46, 255, 250, 232)))
             {
-                for (int x = Pad, i = 0; x <= Pad + w; x += 32, i++)
+                // 半格细线 + 一格线 + 五格主线（带右下 1px 压痕高光）
+                for (int x = Pad, i = 0; x <= Pad + w; x += 16, i++)
                 {
-                    g.DrawLine(i % 5 == 0 ? major : grid, x, plotTop, x, plotBottom);
+                    if (i % 10 == 0)
+                    {
+                        g.DrawLine(major, x, plotTop, x, plotBottom);
+                        g.DrawLine(majorHi, x + 1, plotTop, x + 1, plotBottom);
+                    }
+                    else if ((i % 2) == 0) { g.DrawLine(grid, x, plotTop, x, plotBottom); }
+                    else { g.DrawLine(micro, x, plotTop, x, plotBottom); }
                 }
-                for (int y = plotTop, i = 0; y <= plotBottom; y += 32, i++)
+                for (int y = plotTop, i = 0; y <= plotBottom; y += 16, i++)
                 {
-                    g.DrawLine(i % 5 == 0 ? major : grid, Pad, y, Pad + w, y);
+                    if (i % 10 == 0)
+                    {
+                        g.DrawLine(major, Pad, y, Pad + w, y);
+                        g.DrawLine(majorHi, Pad, y + 1, Pad + w, y + 1);
+                    }
+                    else if ((i % 2) == 0) { g.DrawLine(grid, Pad, y, Pad + w, y); }
+                    else { g.DrawLine(micro, Pad, y, Pad + w, y); }
+                }
+                // 主线交点十字记号
+                for (int x = Pad, i = 0; x <= Pad + w; x += 16, i++)
+                {
+                    if (i % 10 != 0) { continue; }
+                    for (int y = plotTop, j = 0; y <= plotBottom; y += 16, j++)
+                    {
+                        if (j % 10 != 0) { continue; }
+                        g.DrawLine(majorHi, x - 2, y, x + 2, y);
+                        g.DrawLine(majorHi, x, y - 2, x, y + 2);
+                    }
                 }
             }
-            using (SolidBrush hole = new SolidBrush(Color.FromArgb(110, 90, 84, 60)))
+            // 打孔边：冲孔暗芯 + 右下纸白反光（看起来真有孔）
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush hole = new SolidBrush(Color.FromArgb(150, 62, 48, 31)))
+            using (SolidBrush holeHi = new SolidBrush(Color.FromArgb(120, 255, 250, 234)))
             {
                 for (int y = plotTop + 4; y < plotBottom - 2; y += 14)
                 {
-                    g.FillEllipse(hole, 3, y, 4, 4);
-                    g.FillEllipse(hole, rc.Width - 7, y, 4, 4);
+                    g.FillEllipse(hole, 3.2f, y + 0.3f, 4.2f, 4.2f);
+                    g.FillEllipse(holeHi, 4.4f, y + 2.9f, 1.8f, 1.1f);
+                    g.FillEllipse(hole, rc.Width - 7.6f, y + 0.3f, 4.2f, 4.2f);
+                    g.FillEllipse(holeHi, rc.Width - 6.4f, y + 2.9f, 1.8f, 1.1f);
                 }
             }
-            using (SolidBrush hb = new SolidBrush(Color.FromArgb(150, _theme.RulerText)))
+            g.SmoothingMode = SmoothingMode.None;
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(198, _theme.RulerText)))
+            using (SolidBrush hbBleed = new SolidBrush(Color.FromArgb(40, _theme.RulerText)))
             {
-                g.DrawString("KX-9 RECORDER · CH 1", _stencil, hb, Pad + 2, 2);
+                string leftHead = "KX-9 RECORDER · CH 1";
+                g.DrawString(leftHead, _stencil, hbBleed, Pad + 2.6f, 2.6f);
+                g.DrawString(leftHead, _stencil, hb, Pad + 2, 2);
                 string chart = "CHART 50 mm/s";
                 SizeF csz = g.MeasureString(chart, _stencil);
+                g.DrawString(chart, _stencil, hbBleed, rc.Width - Pad - csz.Width + 0.6f, 2.6f);
                 g.DrawString(chart, _stencil, hb, rc.Width - Pad - csz.Width, 2);
             }
-            using (Pen border = new Pen(_theme.Ruler))
+            using (Pen border = new Pen(Color.FromArgb(186, rk.R, rk.G, rk.B)))
             {
                 g.DrawRectangle(border, Pad - 1, plotTop - 1, w + 1, plotBottom - plotTop + 1);
+            }
+            // 纸窗压边：外缘 1px 深线
+            using (Pen rim = new Pen(Color.FromArgb(224, 16, 20, 22)))
+            {
+                g.DrawRectangle(rim, 0, 0, rc.Width - 1, rc.Height - 1);
             }
 
             if (!HasAudio || Peaks == null || Peaks.Length == 0 || Duration <= 0)
             {
-                using (SolidBrush dim = new SolidBrush(_theme.Muted))
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (SolidBrush dim = new SolidBrush(Color.FromArgb(200, _theme.RulerText)))
+                using (SolidBrush dimHi = new SolidBrush(Color.FromArgb(110, 255, 250, 234)))
                 using (StringFormat sf = new StringFormat())
                 {
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
+                    RectangleF tr = new RectangleF(Pad, plotTop, w, plotBottom - plotTop);
+                    RectangleF trHi = new RectangleF(Pad, plotTop + 1f, w, plotBottom - plotTop);
                     g.DrawString("尚未获取音频 —— 请先在第 1 步下载网址，或载入本地文件",
-                                 Font, dim, new RectangleF(Pad, plotTop, w, plotBottom - plotTop), sf);
+                                 Font, dimHi, trHi, sf);
+                    g.DrawString("尚未获取音频 —— 请先在第 1 步下载网址，或载入本地文件",
+                                 Font, dim, tr, sf);
                 }
                 return;
             }
@@ -582,8 +691,16 @@ namespace MediaAudioExtractor
             if (drawnW < 0) { drawnW = 0; }
             if (drawnW > w) { drawnW = w; }
 
+            // 中心零线：点划墨线，给记录笔迹一个基准
+            using (Pen axis = new Pen(Color.FromArgb(64, rk.R, rk.G, rk.B), 1f))
+            {
+                axis.DashStyle = DashStyle.Dot;
+                g.DrawLine(axis, Pad, mid, Pad + w, mid);
+            }
+
             if (drawnW >= 2)
             {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
                 Point[] top = new Point[drawnW];
                 Point[] bot = new Point[drawnW];
                 for (int x = 0; x < drawnW; x++)
@@ -597,40 +714,40 @@ namespace MediaAudioExtractor
                     top[x] = new Point(Pad + x, mid - h);
                     bot[x] = new Point(Pad + x, mid + h);
                 }
-                using (Pen edge = new Pen(_theme.WaveBar, 1f))
+                using (Pen bleed = new Pen(Color.FromArgb(28, _theme.WaveBar), 3.4f))
+                using (Pen edge = new Pen(_theme.WaveBar, 1.5f))
                 {
-                    if (ChartMode)
+                    bleed.LineJoin = LineJoin.Round;
+                    edge.LineJoin = LineJoin.Round;
+                    // 走纸记录笔迹：淡墨填充 + 洇纸淡边 + 墨色上下包络线
+                    Point[] poly = new Point[drawnW * 2];
+                    Array.Copy(top, poly, drawnW);
+                    for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
+                    using (SolidBrush wave = new SolidBrush(Color.FromArgb(ChartMode ? 30 : 44, _theme.WaveBar)))
                     {
-                        g.DrawLines(edge, top);
+                        g.FillPolygon(wave, poly);
                     }
-                    else
-                    {
-                        // 实心包络：一次填充多边形，再描上下包络线（比逐像素画快得多）
-                        Point[] poly = new Point[drawnW * 2];
-                        Array.Copy(top, poly, drawnW);
-                        for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
-                        using (SolidBrush wave = new SolidBrush(Color.FromArgb(150, _theme.WaveBar)))
-                        {
-                            g.FillPolygon(wave, poly);
-                        }
-                        g.DrawLines(edge, top);
-                        g.DrawLines(edge, bot);
-                    }
+                    g.DrawLines(bleed, top);
+                    g.DrawLines(bleed, bot);
+                    g.DrawLines(edge, top);
+                    g.DrawLines(edge, bot);
                 }
+                g.SmoothingMode = SmoothingMode.None;
             }
 
             // 尚未解码的部分画一条淡基线，示意"这里还没画完"
             if (drawnW < w)
             {
-                using (Pen rest = new Pen(_theme.Ruler))
+                using (Pen rest = new Pen(Color.FromArgb(120, rk.R, rk.G, rk.B)))
                 {
                     g.DrawLine(rest, Pad + drawnW, mid, Pad + w, mid);
                 }
             }
 
             // 刻度尺：步长含 0.1/0.2/0.5 秒；<1 秒按 0.1 秒精度显示；按文字宽度跳过重叠标签
-            using (Pen tick = new Pen(_theme.Ruler))
+            using (Pen tick = new Pen(Color.FromArgb(210, rk.R, rk.G, rk.B)))
             using (SolidBrush tl = new SolidBrush(_theme.RulerText))
+            using (SolidBrush tlHi = new SolidBrush(Color.FromArgb(90, 255, 250, 234)))
             {
                 double step = NiceStep(Span, w);
                 double first = Math.Ceiling(ViewStart / step - 1e-9) * step;
@@ -641,12 +758,15 @@ namespace MediaAudioExtractor
                     double tv = t < 0 ? 0 : t;
                     int x = XAt(tv);
                     g.DrawLine(tick, x, plotBottom + 1, x, plotBottom + 5);
+                    // 刻度小圆帽
+                    g.FillRectangle(tick.Brush, x - 1, plotBottom + 5, 2, 2);
                     string s = TickLabel(tv, step);
                     SizeF sz = g.MeasureString(s, Font);
                     float tx = x - sz.Width / 2;
                     if (tx < 0) { tx = 0; }
                     if (tx + sz.Width > rc.Width) { tx = Math.Max(0, rc.Width - sz.Width); }
                     if (tx < lastRight + 4) { continue; }
+                    g.DrawString(s, Font, tlHi, tx, plotBottom + 7f);
                     g.DrawString(s, Font, tl, tx, plotBottom + 6);
                     lastRight = tx + sz.Width;
                 }
@@ -666,29 +786,66 @@ namespace MediaAudioExtractor
             int xs = XAt(SelStart), xe = XAt(SelEnd);
             if (xe - xs < 2) { xe = xs + 2; }
 
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int plotH = plotBottom - plotTop;
+            Color se = _theme.SelEdge;
+
+            // 选区外：压暗走纸（保留纸纹），略带纵向明暗
             using (SolidBrush shade = new SolidBrush(Color.FromArgb(_theme.DimAlpha, _theme.DimColor)))
             {
                 int leftW = Math.Min(Math.Max(xs - Pad, 0), w);
-                if (leftW > 0) { g.FillRectangle(shade, Pad, plotTop, leftW, plotBottom - plotTop); }
+                if (leftW > 0) { g.FillRectangle(shade, Pad, plotTop, leftW, plotH); }
                 int rightX = Math.Max(xe, Pad);
-                if (rightX < Pad + w) { g.FillRectangle(shade, rightX, plotTop, Pad + w - rightX, plotBottom - plotTop); }
+                if (rightX < Pad + w) { g.FillRectangle(shade, rightX, plotTop, Pad + w - rightX, plotH); }
             }
-            using (SolidBrush sel = new SolidBrush(Color.FromArgb(_theme.SelFillAlpha,
-                                                                   _theme.SelEdge.R, _theme.SelEdge.G, _theme.SelEdge.B)))
+            // 选区内：琥珀透明罩（上亮下暗，如光从左上扫过）
+            int a = Math.Max(xs, Pad), b = Math.Min(xe, Pad + w);
+            if (b > a)
             {
-                int a = Math.Max(xs, Pad), b = Math.Min(xe, Pad + w);
-                if (b > a) { g.FillRectangle(sel, a, plotTop, b - a, plotBottom - plotTop); }
+                int s0 = _theme.SelFillAlpha + 14;
+                int s1 = _theme.SelFillAlpha > 8 ? _theme.SelFillAlpha - 6 : 0;
+                using (LinearGradientBrush sel = new LinearGradientBrush(
+                           new Rectangle(a, plotTop, Math.Max(2, b - a), Math.Max(2, plotH)),
+                           Color.FromArgb(s0, se.R, se.G, se.B), Color.FromArgb(s1, se.R, se.G, se.B), 90f))
+                {
+                    g.FillRectangle(sel, a, plotTop, b - a, plotH);
+                }
+                int glW = Math.Min(16, b - a);
+                using (LinearGradientBrush gl = new LinearGradientBrush(
+                           new Rectangle(a, plotTop, Math.Max(2, glW), Math.Max(2, plotH)),
+                           Color.FromArgb(36, se.R, se.G, se.B), Color.FromArgb(0, se.R, se.G, se.B), 0f))
+                {
+                    g.FillRectangle(gl, a, plotTop, glW, plotH);
+                }
             }
-            // 橙色 TRIM 括号：两端的竖线 + 上下短横
-            using (Pen selPen = new Pen(_theme.SelEdge, 1.6f))
+            // 选区边界：落影 + 细红边 + 上下短横括号（带深色衬边）
+            using (Pen sideShadow = new Pen(Color.FromArgb(42, 0, 0, 0), 2.2f))
             {
-                g.DrawLine(selPen, xs, plotTop, xs, plotBottom);
-                g.DrawLine(selPen, xe, plotTop, xe, plotBottom);
-                int cap = Math.Min(12, Math.Max(0, (xe - xs) / 2));
+                g.DrawLine(sideShadow, xs + 1.2f, plotTop, xs + 1.2f, plotBottom);
+                g.DrawLine(sideShadow, xe + 1.2f, plotTop, xe + 1.2f, plotBottom);
+            }
+            using (Pen sidePen = new Pen(Color.FromArgb(178, se.R, se.G, se.B), 1f))
+            {
+                g.DrawLine(sidePen, xs, plotTop, xs, plotBottom);
+                g.DrawLine(sidePen, xe, plotTop, xe, plotBottom);
+            }
+            int cap = Math.Min(12, Math.Max(0, (xe - xs) / 2));
+            using (Pen selSh = new Pen(Color.FromArgb(66, 0, 0, 0), 3.2f))
+            using (Pen selPen = new Pen(se, 1.8f))
+            using (Pen selHi = new Pen(Color.FromArgb(110, 255, 246, 220), 0.9f))
+            {
+                selSh.StartCap = LineCap.Round; selSh.EndCap = LineCap.Round;
+                selPen.StartCap = LineCap.Round; selPen.EndCap = LineCap.Round;
+                g.DrawLine(selSh, xs + 1, plotTop + 1.4f, xs + cap, plotTop + 1.4f);
+                g.DrawLine(selSh, xs + 1, plotBottom + 1.4f, xs + cap, plotBottom + 1.4f);
+                g.DrawLine(selSh, xe - cap, plotTop + 1.4f, xe, plotTop + 1.4f);
+                g.DrawLine(selSh, xe - cap, plotBottom + 1.4f, xe, plotBottom + 1.4f);
                 g.DrawLine(selPen, xs, plotTop, xs + cap, plotTop);
                 g.DrawLine(selPen, xs, plotBottom, xs + cap, plotBottom);
                 g.DrawLine(selPen, xe - cap, plotTop, xe, plotTop);
                 g.DrawLine(selPen, xe - cap, plotBottom, xe, plotBottom);
+                g.DrawLine(selHi, xs + 1.5f, plotTop - 0.7f, xs + Math.Max(2, cap - 1), plotTop - 0.7f);
+                g.DrawLine(selHi, xe - Math.Max(2, cap - 1), plotTop - 0.7f, xe - 1.5f, plotTop - 0.7f);
             }
 
             DrawHandle(g, xs, plotTop, plotBottom, true);
@@ -697,15 +854,88 @@ namespace MediaAudioExtractor
             int xp = XAt(Position);
             if (xp >= Pad - 2 && xp <= Pad + w + 2)
             {
-                using (Pen ph = new Pen(_theme.Playhead, 2f))
+                // 记录笔：投影 + 洇纸墨线 + 拉丝金属笔头 + 红色笔尖
+                using (Pen phSh = new Pen(Color.FromArgb(32, 0, 0, 0), 2.4f))
                 {
-                    g.DrawLine(ph, xp, plotTop - 4, xp, plotBottom + 4);
+                    g.DrawLine(phSh, xp + 1.4f, plotTop + 11, xp + 1.4f, plotBottom + 4);
                 }
-                using (SolidBrush phb = new SolidBrush(_theme.Playhead))
+                using (Pen phBleed = new Pen(Color.FromArgb(42, 58, 50, 38), 3.2f))
+                using (Pen ph = new Pen(Color.FromArgb(196, 46, 38, 28), 1.1f))
                 {
-                    g.FillPolygon(phb, new Point[] {
-                        new Point(xp - 5, plotTop - 4), new Point(xp + 5, plotTop - 4), new Point(xp, plotTop + 4)
-                    });
+                    g.DrawLine(phBleed, xp, plotTop + 10, xp, plotBottom + 4);
+                    g.DrawLine(ph, xp, plotTop + 10, xp, plotBottom + 4);
+                }
+                Rectangle body = new Rectangle(xp - 8, plotTop - 7, 16, 19);
+                using (SolidBrush psh = new SolidBrush(Color.FromArgb(34, 0, 0, 0)))
+                {
+                    Kx9.FillRound(g, new Rectangle(body.X, body.Y + 2, body.Width, body.Height), 3, psh);
+                }
+                using (SolidBrush psh2 = new SolidBrush(Color.FromArgb(74, 0, 0, 0)))
+                {
+                    Kx9.FillRound(g, new Rectangle(body.X + 1, body.Y + 2, body.Width, body.Height), 3, psh2);
+                }
+                using (SolidBrush tipSh = new SolidBrush(Color.FromArgb(44, 0, 0, 0)))
+                {
+                    Kx9.FillRound(g, new Rectangle(xp - 4, body.Bottom + 1, 10, 7), 2, tipSh);
+                }
+                using (GraphicsPath bp = Kx9.Round(body, 3))
+                {
+                    using (LinearGradientBrush pb = new LinearGradientBrush(body,
+                               Color.FromArgb(156, 168, 174), Color.FromArgb(54, 63, 68), 90f))
+                    {
+                        g.FillPath(pb, bp);
+                    }
+                    GraphicsState st = g.Save();
+                    g.SetClip(bp, CombineMode.Intersect);
+                    KxPaint.MetalTexture(g, body);
+                    // 左侧受光
+                    using (LinearGradientBrush side = new LinearGradientBrush(body,
+                               Color.FromArgb(68, 238, 247, 252), Color.FromArgb(0, 238, 247, 252), 0f))
+                    {
+                        g.FillRectangle(side, body.X, body.Y, body.Width / 3 + 1, body.Height);
+                    }
+                    // 下缘压暗
+                    using (LinearGradientBrush low = new LinearGradientBrush(body,
+                               Color.FromArgb(0, 0, 0, 0), Color.FromArgb(88, 0, 0, 0), 90f))
+                    {
+                        g.FillRectangle(low, body.X, body.Y + body.Height / 2, body.Width, body.Height - body.Height / 2);
+                    }
+                    // 车削细槽
+                    using (Pen gv = new Pen(Color.FromArgb(56, 0, 0, 0), 1f))
+                    {
+                        g.DrawLine(gv, body.X + 2, body.Y + 8.5f, body.Right - 2, body.Y + 8.5f);
+                    }
+                    using (Pen gvH = new Pen(Color.FromArgb(48, 255, 255, 255), 1f))
+                    {
+                        g.DrawLine(gvH, body.X + 2, body.Y + 9.6f, body.Right - 2, body.Y + 9.6f);
+                    }
+                    g.Restore(st);
+                }
+                using (Pen pe = new Pen(Color.FromArgb(240, 9, 12, 14), 1f))
+                {
+                    Kx9.DrawRound(g, body, 3, pe);
+                }
+                using (Pen phl = new Pen(Color.FromArgb(122, 255, 255, 255), 1f))
+                {
+                    g.DrawLine(phl, body.X + 3, body.Y + 1.4f, body.Right - 4, body.Y + 1.4f);
+                }
+                // 红色笔尖（亮面 → 暗面 + 左棱高光）
+                Point[] tip = new Point[] {
+                    new Point(xp - 4, body.Bottom - 1), new Point(xp + 4, body.Bottom - 1), new Point(xp, body.Bottom + 5)
+                };
+                using (LinearGradientBrush tipB = new LinearGradientBrush(
+                           new Rectangle(xp - 5, body.Bottom - 1, 10, 7),
+                           Color.FromArgb(238, 108, 62, 48), _theme.Playhead, 90f))
+                {
+                    g.FillPolygon(tipB, tip);
+                }
+                using (Pen tpe = new Pen(Color.FromArgb(214, 20, 10, 8), 1f))
+                {
+                    g.DrawPolygon(tpe, tip);
+                }
+                using (Pen tph = new Pen(Color.FromArgb(146, 255, 220, 204), 0.9f))
+                {
+                    g.DrawLine(tph, xp - 2.2f, body.Bottom - 0.2f, xp, body.Bottom + 2.2f);
                 }
             }
         }
@@ -717,14 +947,90 @@ namespace MediaAudioExtractor
 
         private void DrawHandle(Graphics g, int x, int top, int bottom, bool isStart)
         {
-            using (SolidBrush b = new SolidBrush(_theme.Handle))
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // 夹臂投影
+            using (Pen sh = new Pen(Color.FromArgb(36, 0, 0, 0), 3f))
             {
-                g.FillRectangle(b, x - 1, top, 2, bottom - top);
-                g.FillRectangle(b, x - 4, top, 8, 7);
-                Point[] tri = isStart
-                    ? new Point[] { new Point(x - 4, top + 7), new Point(x + 4, top + 7), new Point(x, top + 12) }
-                    : new Point[] { new Point(x - 4, top + 7), new Point(x + 4, top + 7), new Point(x, top + 12) };
-                g.FillPolygon(b, tri);
+                g.DrawLine(sh, x + 1.3f, top + 5, x + 1.3f, bottom - 5);
+            }
+            // 深色衬边 + 琥珀主杆 + 左缘高光
+            using (Pen barDark = new Pen(Color.FromArgb(168, 24, 16, 8), 3.2f))
+            {
+                g.DrawLine(barDark, x, top + 5, x, bottom - 5);
+            }
+            using (Pen bar = new Pen(_theme.Handle, 1.8f))
+            {
+                g.DrawLine(bar, x, top + 5, x, bottom - 5);
+            }
+            using (Pen barHi = new Pen(Color.FromArgb(150, 255, 246, 220), 0.9f))
+            {
+                g.DrawLine(barHi, x - 0.7f, top + 6, x - 0.7f, bottom - 6);
+            }
+            DrawClampHead(g, new Rectangle(x - 8, top - 4, 16, 11));
+            DrawClampHead(g, new Rectangle(x - 8, bottom - 7, 16, 11));
+            g.SmoothingMode = old;
+        }
+
+        private void DrawClampHead(Graphics g, Rectangle r)
+        {
+            // 1) 接触投影：柔层 + 硬层
+            using (SolidBrush soft = new SolidBrush(Color.FromArgb(30, 0, 0, 0)))
+            {
+                Kx9.FillRound(g, new Rectangle(r.X, r.Y + 2, r.Width, r.Height), 3, soft);
+            }
+            using (SolidBrush hard = new SolidBrush(Color.FromArgb(68, 0, 0, 0)))
+            {
+                Kx9.FillRound(g, new Rectangle(r.X + 1, r.Y + 2, r.Width - 1, r.Height - 1), 2, hard);
+            }
+            // 2) 拉丝金属底 + 倒角 + 描边
+            using (GraphicsPath path = Kx9.Round(r, 2))
+            {
+                using (LinearGradientBrush b = new LinearGradientBrush(r,
+                           Color.FromArgb(150, 162, 168), Color.FromArgb(48, 56, 61), 90f))
+                {
+                    g.FillPath(b, path);
+                }
+                GraphicsState st = g.Save();
+                g.SetClip(path, CombineMode.Intersect);
+                KxPaint.MetalTexture(g, r);
+                using (LinearGradientBrush gloss = new LinearGradientBrush(r,
+                           Color.FromArgb(72, 236, 246, 252), Color.FromArgb(0, 236, 246, 252), 90f))
+                {
+                    g.FillRectangle(gloss, r.X, r.Y, r.Width, Math.Max(2, r.Height / 2));
+                }
+                using (LinearGradientBrush low = new LinearGradientBrush(r,
+                           Color.FromArgb(0, 0, 0, 0), Color.FromArgb(70, 0, 0, 0), 90f))
+                {
+                    g.FillRectangle(low, r.X, r.Y + r.Height / 2, r.Width, r.Height - r.Height / 2);
+                }
+                using (Pen under = new Pen(Color.FromArgb(62, 196, 214, 224), 1f))
+                {
+                    g.DrawLine(under, r.X + 2, r.Bottom - 1.3f, r.Right - 2, r.Bottom - 1.3f);
+                }
+                g.Restore(st);
+                using (Pen hi = new Pen(Color.FromArgb(146, 255, 255, 255), 0.9f))
+                {
+                    g.DrawLine(hi, r.X + 3f, r.Y + 1.4f, r.Right - 3f, r.Y + 1.4f);
+                }
+                using (Pen e = new Pen(Color.FromArgb(238, 9, 12, 14), 1f))
+                {
+                    g.DrawPath(e, path);
+                }
+            }
+            // 3) 中央深槽 + 琥珀嵌条 + 下唇高光
+            float sy = r.Y + r.Height * 0.5f;
+            using (Pen slot = new Pen(Color.FromArgb(178, 4, 6, 8), 2.6f))
+            {
+                g.DrawLine(slot, r.X + 4.2f, sy, r.Right - 4.2f, sy);
+            }
+            using (Pen slotHi = new Pen(Color.FromArgb(70, 232, 242, 248), 0.9f))
+            {
+                g.DrawLine(slotHi, r.X + 4.4f, sy + 1.6f, r.Right - 4.4f, sy + 1.6f);
+            }
+            using (Pen insert = new Pen(Color.FromArgb(240, _theme.SelEdge), 1.2f))
+            {
+                g.DrawLine(insert, r.X + 4.6f, sy - 0.3f, r.Right - 4.6f, sy - 0.3f);
             }
         }
 
