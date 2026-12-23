@@ -1052,6 +1052,11 @@ namespace MediaAudioExtractor
             if (id != null)
             {
                 _pressed = id;
+                if (!Silent)
+                {
+                    KeySoundKind? sound = ButtonSoundKind(id);
+                    if (sound.HasValue) { KeySound.PlayClick(sound.Value); }
+                }
                 if (id == "knobScrub" || id == "knobMonitor" || id == "knobTrim")
                 {
                     _dragging = id;
@@ -1136,6 +1141,75 @@ namespace MediaAudioExtractor
                 _dragging = null;
             }
             _canvas.Invalidate();
+        }
+
+        /// <summary>
+        /// 按键音只跟随当前可用的实体按键 / 开关；禁用件、旋钮拖动、日志滚动不发声。
+        /// 返回值同时决定音色：普通键 / 分段键 / 开关 / 选择器 / 主操作键 / 指示灯各不相同。
+        /// </summary>
+        private KeySoundKind? ButtonSoundKind(string id)
+        {
+            if (id == null) { return null; }
+            if (id.StartsWith("fmt", StringComparison.Ordinal))
+            {
+                return _fmtKeysEnabled ? KeySoundKind.Segment : (KeySoundKind?)null;
+            }
+            switch (id)
+            {
+                case "winMin":
+                case "winClose":
+                case "help":
+                case "zoomOut":
+                case "zoomIn":
+                case "fitAll":
+                case "focusSel":
+                case "goStart":
+                case "openDir":
+                    return KeySoundKind.Plastic;
+                case "stop":
+                    return _stopEnabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "cancel":
+                    return _cancelEnabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "paste":
+                    return _txtUrl != null && _txtUrl.Enabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "browse":
+                    return _txtOut != null && _txtOut.Enabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "rew":
+                case "fwd":
+                    return _wave != null && _wave.HasAudio ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "markStart":
+                    return _markStartEnabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "markEnd":
+                    return _markEndEnabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "selectAll":
+                    return _selectAllEnabled ? KeySoundKind.Plastic : (KeySoundKind?)null;
+                case "tabWave":
+                case "tabChart":
+                    return KeySoundKind.Segment;
+                case "lowcut":
+                    return _chkLowCut != null && _chkLowCut.Enabled ? KeySoundKind.Toggle : (KeySoundKind?)null;
+                case "loudnorm":
+                    return _chkLoudnorm != null && _chkLoudnorm.Enabled ? KeySoundKind.Toggle : (KeySoundKind?)null;
+                case "selQuality":
+                    return _cmbQuality != null && _cmbQuality.Enabled && _cmbQuality.Items.Count > 0
+                        ? KeySoundKind.Selector : (KeySoundKind?)null;
+                case "selBitrate":
+                    return _cmbBitrate != null && _cmbBitrate.Enabled && _cmbBitrate.Items.Count > 0
+                        ? KeySoundKind.Selector : (KeySoundKind?)null;
+                case "lampPhones":
+                    return KeySoundKind.Lamp;
+                case "play":
+                    return _playEnabled ? KeySoundKind.Action : (KeySoundKind?)null;
+                case "audition":
+                    return _auditionEnabled ? KeySoundKind.Action : (KeySoundKind?)null;
+                case "download":
+                    return _downloadEnabled ? KeySoundKind.Action : (KeySoundKind?)null;
+                case "video":
+                    return _videoVisible && _videoEnabled ? KeySoundKind.Action : (KeySoundKind?)null;
+                case "export":
+                    return _exportEnabled ? KeySoundKind.Action : (KeySoundKind?)null;
+            }
+            return null;
         }
 
         private void InvokeKey(string id)
