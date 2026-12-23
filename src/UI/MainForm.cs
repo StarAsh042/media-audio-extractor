@@ -95,6 +95,8 @@ namespace MediaAudioExtractor
 
             _ticker.Interval = 80;
             _ticker.Tick += OnTick;
+            _vuTimer.Interval = 40;
+            _vuTimer.Tick += OnVuTick;
 
             ApplyTheme(Theme.Current());
             SetBusy(false);
@@ -189,6 +191,8 @@ namespace MediaAudioExtractor
             _settingName = true;
             try { _txtName.Text = ""; } catch (Exception) { }
             _settingName = false;
+            ResetVu();
+            ResetSpectrum();
             SetSelLenText("选区时长：0.0 秒");
             SetExportStatus("尚未载入音频。");
             SetTimeText("00:00.0 / 00:00.0");

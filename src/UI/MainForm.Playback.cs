@@ -32,6 +32,8 @@ namespace MediaAudioExtractor
                 else
                 {
                     // 暂停瞬间把界面位置精确同步到播放器暂停位置
+                    _vuPreviewUntil = 0;
+                    _specMode = 2;   // 频谱停在暂停位置
                     SyncWaveToPlayerPosition();
                     _ticker.Stop();
                 }
@@ -46,9 +48,11 @@ namespace MediaAudioExtractor
                 {
                     SetDownStatus("⚠ " + errResume);
                 }
-                else if (_player.IsPlaying && !_ticker.Enabled)
+                else if (_player.IsPlaying)
                 {
-                    _ticker.Start();
+                    _vuPreviewUntil = 0;
+                    if (!_ticker.Enabled) { _ticker.Start(); }
+                    UpdateVu();
                 }
                 UpdateTransportUi();
                 return;
@@ -60,7 +64,12 @@ namespace MediaAudioExtractor
             // 打开音频设备失败时不再静默（例如没有声卡、设备被独占）
             string err2 = _player.LastError;
             if (!string.IsNullOrEmpty(err2)) { SetDownStatus("⚠ " + err2); }
-            if (_player.IsPlaying) { _ticker.Start(); }
+            if (_player.IsPlaying)
+            {
+                _vuPreviewUntil = 0;
+                _ticker.Start();
+                UpdateVu();
+            }
             UpdateTransportUi();
         }
 
@@ -88,7 +97,12 @@ namespace MediaAudioExtractor
             _player.PlayRange(_wave.SelStart * 1000.0, _wave.SelEnd * 1000.0);
             string err = _player.LastError;
             if (!string.IsNullOrEmpty(err)) { SetDownStatus("⚠ " + err); }
-            else if (_player.IsPlaying && !_ticker.Enabled) { _ticker.Start(); }
+            else if (_player.IsPlaying)
+            {
+                _vuPreviewUntil = 0;
+                if (!_ticker.Enabled) { _ticker.Start(); }
+                UpdateVu();
+            }
             UpdateTransportUi();
         }
 
@@ -96,6 +110,7 @@ namespace MediaAudioExtractor
         {
             UpdateTimeLabel();
             _wave.Invalidate();
+            if (!_player.IsPlaying) { VuPreviewAtPosition(); }
             if (!_player.IsOpen) { return; }
             _seekCommitCount++;
             _player.Seek(_wave.Position * 1000.0);
@@ -134,6 +149,8 @@ namespace MediaAudioExtractor
         private void StopPlayback()
         {
             _ticker.Stop();
+            _vuPreviewUntil = 0;
+            _specMode = 0;   // 停止后 RESPONSE 回到整段平均频谱
             try { _player.Stop(); } catch (Exception) { }
             UpdateTransportUi();
         }
@@ -144,6 +161,8 @@ namespace MediaAudioExtractor
             if (!_player.IsPlaying)
             {
                 _ticker.Stop();
+                _vuPreviewUntil = 0;
+                if (_specMode == 1) { _specMode = 2; }   // 自然播完后频谱停在末位置
                 // 播放自然结束 / 选区试听到达终点 / 播放失败：同步最终位置并刷新一次
                 SyncWaveToPlayerPosition();
                 string err = _player.LastError;

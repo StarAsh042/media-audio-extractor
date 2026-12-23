@@ -27,7 +27,7 @@ namespace MediaAudioExtractor
             BackColor = Kx9.Case;
         }
 
-        protected override void OnPaint(PaintEventArgs e) { _owner.PaintMachine(e.Graphics); }
+        protected override void OnPaint(PaintEventArgs e) { _owner.PaintMachine(e.Graphics, e.ClipRectangle); }
         protected override void OnMouseDown(MouseEventArgs e) { _owner.CanvasMouseDown(e); base.OnMouseDown(e); }
         protected override void OnMouseMove(MouseEventArgs e) { _owner.CanvasMouseMove(e); base.OnMouseMove(e); }
         protected override void OnMouseUp(MouseEventArgs e) { _owner.CanvasMouseUp(e); base.OnMouseUp(e); }
@@ -2078,12 +2078,8 @@ namespace MediaAudioExtractor
             Screw(g, new Point(r.Right - 10, r.Bottom - 10), 5);
 
             InkText(g, "RESPONSE", Kx9.Stencil8, Color.FromArgb(62, 51, 36), r.X + 16f, r.Y + 6f);
-            string note = "±1 dB";
-            SizeF ns = InkSize(g, note, Kx9.Stencil8);
-            InkText(g, note, Kx9.Stencil8, Color.FromArgb(100, 86, 60),
-                r.Right - 16f - ns.Width, r.Y + 6f);
 
-            Rectangle chart = new Rectangle(r.X + 24, r.Y + 24, r.Width - 48, Math.Max(16, r.Height - 48));
+            Rectangle chart = ResponseChartRect(r);
             using (Pen grid = new Pen(Color.FromArgb(70, 107, 92, 66)))
             {
                 for (int i = 0; i <= 4; i++)
@@ -2097,20 +2093,88 @@ namespace MediaAudioExtractor
                     g.DrawLine(grid, chart.X, gy, chart.Right, gy);
                 }
             }
-            Point[] pts = new Point[41];
-            for (int i = 0; i < pts.Length; i++)
+            Color axInk = Color.FromArgb(84, 70, 48);
+            float labelY = chart.Bottom + 2f;
+            InkTextCenter(g, "20", Kx9.Stencil8, axInk,
+                new RectangleF(chart.X + 2f - 16f, labelY, 32f, 14f));
+            InkTextCenter(g, "1k", Kx9.Stencil8, axInk,
+                new RectangleF(chart.X + chart.Width / 2f - 16f, labelY, 32f, 14f));
+            InkTextCenter(g, "20k", Kx9.Stencil8, axInk,
+                new RectangleF(chart.Right - 4f - 16f, labelY, 32f, 14f));
+        }
+
+        /// <summary>RESPONSE 铭牌内曲线区域的矩形（与 ResponsePlate 的排版保持一致）。</summary>
+        public static Rectangle ResponseChartRect(Rectangle plate)
+        {
+            return new Rectangle(plate.X + 24, plate.Y + 24, plate.Width - 48,
+                                 Math.Max(16, plate.Height - 48));
+        }
+
+        /// <summary>
+        /// RESPONSE 曲线：<paramref name="bands"/> 为 0..1 的对数频段分布（低→高），
+        /// null 时画静态校准平线。<paramref name="note"/> 是右上角的状态小字（LIVE / AVG / HOLD）。
+        /// 纸面与网格属于静态层，这里只画红墨曲线，因此可以高频重绘。
+        /// </summary>
+        public static void ResponseCurve(Graphics g, Rectangle plate, Rectangle chart,
+                                         float[] bands, string note)
+        {
+            if (chart.Width < 8 || chart.Height < 6) { return; }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            if (note != null)
             {
-                double t = i / (double)(pts.Length - 1);
+                SizeF ns = InkSize(g, note, Kx9.Stencil8);
+                float nx = plate.Right - 16f - ns.Width;
+                float ny = plate.Y + 6f;
+                InkText(g, note, Kx9.Stencil8, Color.FromArgb(120, 96, 64), nx, ny);
+                if (note == "LIVE")
+                {
+                    using (SolidBrush dot = new SolidBrush(Color.FromArgb(210, 168, 60, 44)))
+                    {
+                        g.FillEllipse(dot, nx - 7f, ny + 3f, 4.2f, 4.2f);
+                    }
+                }
+            }
+
+            int count = bands == null ? 41 : bands.Length;
+            if (count < 2) { return; }
+            Point[] pts = new Point[count];
+            for (int i = 0; i < count; i++)
+            {
+                double t = i / (double)(count - 1);
                 double gain;
-                if (t < 0.13) { double u = (0.13 - t) / 0.13; gain = 0.84 - u * u * 0.62; }
-                else if (t > 0.85) { double u = (t - 0.85) / 0.15; gain = 0.84 - u * u * 0.62; }
-                else { gain = 0.84 - Math.Abs(t - 0.49) * 0.05; }
+                if (bands == null)
+                {
+                    if (t < 0.13) { double u = (0.13 - t) / 0.13; gain = 0.84 - u * u * 0.62; }
+                    else if (t > 0.85) { double u = (t - 0.85) / 0.15; gain = 0.84 - u * u * 0.62; }
+                    else { gain = 0.84 - Math.Abs(t - 0.49) * 0.05; }
+                }
+                else
+                {
+                    gain = bands[i];
+                }
                 if (gain < 0) { gain = 0; }
                 if (gain > 1) { gain = 1; }
                 int px = chart.X + (int)Math.Round(t * (chart.Width - 1));
                 int py = chart.Bottom - 2 - (int)Math.Round(gain * (chart.Height - 4));
                 pts[i] = new Point(px, py);
             }
+
+            // 曲线下方的淡墨晕染：读的是「能量分布」而不只是一条线
+            if (bands != null)
+            {
+                using (GraphicsPath area = new GraphicsPath())
+                {
+                    area.AddLines(pts);
+                    area.AddLine(pts[pts.Length - 1].X, chart.Bottom - 1, pts[0].X, chart.Bottom - 1);
+                    area.CloseFigure();
+                    using (SolidBrush wash = new SolidBrush(Color.FromArgb(30, 168, 60, 44)))
+                    {
+                        g.FillPath(wash, area);
+                    }
+                }
+            }
+
             // 红墨曲线：先落淡影再画主线，像真的印在纸上
             using (Pen inkSh = new Pen(Color.FromArgb(50, 70, 30, 20), 2.2f))
             {
@@ -2129,14 +2193,6 @@ namespace MediaAudioExtractor
                 curve.LineJoin = LineJoin.Round;
                 g.DrawLines(curve, pts);
             }
-            Color axInk = Color.FromArgb(84, 70, 48);
-            float labelY = chart.Bottom + 2f;
-            InkTextCenter(g, "20", Kx9.Stencil8, axInk,
-                new RectangleF(chart.X + 2f - 16f, labelY, 32f, 14f));
-            InkTextCenter(g, "1k", Kx9.Stencil8, axInk,
-                new RectangleF(chart.X + chart.Width / 2f - 16f, labelY, 32f, 14f));
-            InkTextCenter(g, "20k", Kx9.Stencil8, axInk,
-                new RectangleF(chart.Right - 4f - 16f, labelY, 32f, 14f));
         }
 
         // ---------------- 铭牌 ----------------

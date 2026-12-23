@@ -71,6 +71,61 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
+        /// 读取从 <paramref name="t0"/> 开始的一小段样本并混合为单声道（float −1..1），
+        /// 返回实际读到的帧数与文件采样率。文件缺失/损坏或不是 16-bit PCM 时返回 0。
+        /// 频谱分析等短窗读取用：每次独立打开文件，读一点就关，不占着试听 WAV。
+        /// </summary>
+        public static int ReadMonoSamples(string path, double t0, int count, float[] dst, out int rate)
+        {
+            rate = 0;
+            if (dst == null || count <= 0) { return 0; }
+            FileStream fs = null;
+            int channels;
+            long totalSamples, dataOffset;
+            if (!OpenWav(path, out fs, out rate, out channels, out totalSamples, out dataOffset))
+            {
+                if (fs != null) { try { fs.Dispose(); } catch (Exception) { } }
+                rate = 0;
+                return 0;
+            }
+            try
+            {
+                long s0 = (long)(t0 * rate);
+                if (s0 < 0) { s0 = 0; }
+                if (s0 > totalSamples) { s0 = totalSamples; }
+                long want = Math.Min(count, totalSamples - s0);
+                if (want <= 0) { return 0; }
+                fs.Seek(dataOffset + s0 * 2L * channels, SeekOrigin.Begin);
+                int need = (int)(want * 2L * channels);
+                byte[] buf = new byte[need];
+                int got = 0;
+                while (got < need)
+                {
+                    int n = fs.Read(buf, got, need - got);
+                    if (n <= 0) { break; }
+                    got += n;
+                }
+                int frames = got / (2 * channels);
+                for (int i = 0; i < frames; i++)
+                {
+                    int sum = 0;
+                    for (int c = 0; c < channels; c++)
+                    {
+                        int o = (i * channels + c) * 2;
+                        sum += (short)(buf[o] | (buf[o + 1] << 8));
+                    }
+                    dst[i] = sum / (float)(channels * 32768.0);
+                }
+                return frames;
+            }
+            catch (Exception) { return 0; }
+            finally
+            {
+                try { fs.Dispose(); } catch (Exception) { }
+            }
+        }
+
+        /// <summary>
         /// 读取 [t0,t1] 区间的波形包络（t1&lt;=0 表示到结尾）。
         /// 峰值为绝对振幅 0..1（sample / 32768），不做区间归一化，保证整段/放大视图一致。
         /// ok 为 false 表示文件缺失/损坏/读取失败，调用方应保留旧包络而不是用全 0 覆盖。
