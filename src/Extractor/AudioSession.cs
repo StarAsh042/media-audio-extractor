@@ -35,7 +35,7 @@ namespace MediaAudioExtractor
     {
         public string SourcePath;    // 原始完整音频（工作目录内，ASCII 路径）
         public string PreviewWav;    // 波形/区间读取用的 WAV
-        public string PlaybackPath;  // 试听播放的文件：本地文件=原文件本身；下载=试听 WAV
+        public string PlaybackPath;  // 试听播放的文件：本地文件与下载都直接播源文件
         public string Title;
         public double Duration;      // 秒
         public string FormatNote;    // 例如 "m4a / 110 kbps"
