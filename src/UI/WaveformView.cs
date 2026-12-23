@@ -41,6 +41,11 @@ namespace MediaAudioExtractor
         /// <summary>播放头位置预览变化（拖动/刻度尺拖动过程中，未提交 Seek）。</summary>
         public event EventHandler PositionPreview;
 
+        /// <summary>效果预览：在原包络上叠加处理后的包络（原包络变浅）。</summary>
+        public bool FxPreview;
+        /// <summary>处理后的包络，长度与 <see cref="Peaks"/> 相同、时间范围一致。</summary>
+        public float[] FxPeaks;
+
         private enum Drag { None, PendingClick, NewSelection, Start, End, Body, Scrub }
         private Drag _drag = Drag.None;
         private double _dragOffset;
@@ -542,14 +547,16 @@ namespace MediaAudioExtractor
         // ---- 底图缓存：网格/包络/刻度只在数据或视图变化时重画，播放头/选区单独叠加 ----
         private Bitmap _baseCache;
         private Size _baseSize;
-        private float[] _keyPeaks;
+        private float[] _keyPeaks, _keyFxPeaks;
         private double _keyViewStart, _keyViewEnd, _keyPeakStart, _keyPeakEnd, _keyDecoded, _keyDuration;
-        private bool _keyChart, _keyHasAudio;
+        private bool _keyChart, _keyHasAudio, _keyFx;
 
         private bool BaseCacheValid()
         {
             return _baseCache != null && _baseSize == ClientSize
                 && ReferenceEquals(_keyPeaks, Peaks)
+                && ReferenceEquals(_keyFxPeaks, FxPeaks)
+                && _keyFx == FxPreview
                 && _keyViewStart == ViewStart && _keyViewEnd == ViewEnd
                 && _keyPeakStart == PeakStart && _keyPeakEnd == PeakEnd
                 && _keyDecoded == DecodedFraction && _keyDuration == Duration
@@ -566,6 +573,8 @@ namespace MediaAudioExtractor
                 using (Graphics bg = Graphics.FromImage(_baseCache)) { PaintBase(bg); }
                 _baseSize = ClientSize;
                 _keyPeaks = Peaks;
+                _keyFxPeaks = FxPeaks;
+                _keyFx = FxPreview;
                 _keyViewStart = ViewStart; _keyViewEnd = ViewEnd;
                 _keyPeakStart = PeakStart; _keyPeakEnd = PeakEnd;
                 _keyDecoded = DecodedFraction; _keyDuration = Duration;
@@ -682,9 +691,6 @@ namespace MediaAudioExtractor
 
             int mid = (plotTop + plotBottom) / 2;
             int half = (plotBottom - plotTop) / 2 - 2;
-            int n = Peaks.Length;
-            double ps = PeakStart, pe = PeakEnd;
-            if (pe <= ps) { pe = ps + 1; }
 
             // 只画「已解码」的那一段：解码是流式的，波形随解码进度从左往右长出来
             int drawnW = (int)Math.Round(w * (DecodedFraction < 0 ? 0 : (DecodedFraction > 1 ? 1 : DecodedFraction)));
@@ -701,52 +707,10 @@ namespace MediaAudioExtractor
             if (drawnW >= 2)
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                Point[] top = new Point[drawnW];
-                Point[] bot = new Point[drawnW];
-                for (int x = 0; x < drawnW; x++)
-                {
-                    double t = ViewStart + (x / (double)w) * Span;
-                    int i = (int)((t - ps) / (pe - ps) * n);
-                    if (i < 0) { i = 0; }
-                    if (i >= n) { i = n - 1; }
-                    int h = (int)Math.Round(Peaks[i] * half);
-                    if (h < 1) { h = 1; }
-                    top[x] = new Point(Pad + x, mid - h);
-                    bot[x] = new Point(Pad + x, mid + h);
-                }
-                if (ChartMode)
-                {
-                    // 线条记录图（CHART）：不填墨，只留一条峰值描线，像记录笔划过的墨迹
-                    using (Pen bleed = new Pen(Color.FromArgb(24, _theme.WaveBar), 2.8f))
-                    using (Pen edge = new Pen(_theme.WaveBar, 1.4f))
-                    {
-                        bleed.LineJoin = LineJoin.Round;
-                        edge.LineJoin = LineJoin.Round;
-                        g.DrawLines(bleed, top);
-                        g.DrawLines(edge, top);
-                    }
-                }
-                else
-                {
-                    // 实心包络（WAVEFORM）：淡墨填充 + 洇纸淡边 + 墨色上下包络线
-                    using (Pen bleed = new Pen(Color.FromArgb(28, _theme.WaveBar), 3.4f))
-                    using (Pen edge = new Pen(_theme.WaveBar, 1.5f))
-                    {
-                        bleed.LineJoin = LineJoin.Round;
-                        edge.LineJoin = LineJoin.Round;
-                        Point[] poly = new Point[drawnW * 2];
-                        Array.Copy(top, poly, drawnW);
-                        for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
-                        using (SolidBrush wave = new SolidBrush(Color.FromArgb(44, _theme.WaveBar)))
-                        {
-                            g.FillPolygon(wave, poly);
-                        }
-                        g.DrawLines(bleed, top);
-                        g.DrawLines(bleed, bot);
-                        g.DrawLines(edge, top);
-                        g.DrawLines(edge, bot);
-                    }
-                }
+                bool fx = FxPreview && FxPeaks != null && FxPeaks.Length > 0;
+                // 效果预览：老包络先画淡，再把处理后的包络叠在上面
+                if (fx) { PaintEnvelope(g, Peaks, w, drawnW, mid, half, ChartMode, 0.28f); }
+                PaintEnvelope(g, fx ? FxPeaks : Peaks, w, drawnW, mid, half, ChartMode, 1f);
                 g.SmoothingMode = SmoothingMode.None;
             }
 
@@ -786,6 +750,74 @@ namespace MediaAudioExtractor
                     lastRight = tx + sz.Width;
                 }
             }
+        }
+
+        /// <summary>
+        /// 画一层包络。<paramref name="alpha"/> 是整体不透明度系数（0..1）：
+        /// 效果预览时原包络用低系数画淡，处理后的包络用 1.0 叠在上面。
+        /// </summary>
+        private void PaintEnvelope(Graphics g, float[] peaks, int w, int drawnW,
+                                   int mid, int half, bool chart, float alpha)
+        {
+            if (peaks == null || peaks.Length == 0 || drawnW < 2) { return; }
+            double ps = PeakStart, pe = PeakEnd;
+            if (pe <= ps) { pe = ps + 1; }
+            int pn = peaks.Length;
+            Point[] top = new Point[drawnW];
+            Point[] bot = new Point[drawnW];
+            for (int x = 0; x < drawnW; x++)
+            {
+                double t = ViewStart + (x / (double)w) * Span;
+                int i = (int)((t - ps) / (pe - ps) * pn);
+                if (i < 0) { i = 0; }
+                if (i >= pn) { i = pn - 1; }
+                int h = (int)Math.Round(peaks[i] * half);
+                if (h < 1) { h = 1; }
+                top[x] = new Point(Pad + x, mid - h);
+                bot[x] = new Point(Pad + x, mid + h);
+            }
+            Color ink = _theme.WaveBar;
+            if (chart)
+            {
+                // 线条记录图（CHART）：不填墨，只留一条峰值描线，像记录笔划过的墨迹
+                using (Pen bleed = new Pen(Scaled(24, ink, alpha), 2.8f))
+                using (Pen edge = new Pen(Scaled(255, ink, alpha), 1.4f))
+                {
+                    bleed.LineJoin = LineJoin.Round;
+                    edge.LineJoin = LineJoin.Round;
+                    g.DrawLines(bleed, top);
+                    g.DrawLines(edge, top);
+                }
+            }
+            else
+            {
+                // 实心包络（WAVEFORM）：淡墨填充 + 洇纸淡边 + 墨色上下包络线
+                using (Pen bleed = new Pen(Scaled(28, ink, alpha), 3.4f))
+                using (Pen edge = new Pen(Scaled(255, ink, alpha), 1.5f))
+                {
+                    bleed.LineJoin = LineJoin.Round;
+                    edge.LineJoin = LineJoin.Round;
+                    Point[] poly = new Point[drawnW * 2];
+                    Array.Copy(top, poly, drawnW);
+                    for (int i = 0; i < drawnW; i++) { poly[drawnW + i] = bot[drawnW - 1 - i]; }
+                    using (SolidBrush wave = new SolidBrush(Scaled(44, ink, alpha)))
+                    {
+                        g.FillPolygon(wave, poly);
+                    }
+                    g.DrawLines(bleed, top);
+                    g.DrawLines(bleed, bot);
+                    g.DrawLines(edge, top);
+                    g.DrawLines(edge, bot);
+                }
+            }
+        }
+
+        private static Color Scaled(int baseAlpha, Color c, float mul)
+        {
+            int a = (int)Math.Round(baseAlpha * mul);
+            if (a < 0) { a = 0; }
+            if (a > 255) { a = 255; }
+            return Color.FromArgb(a, c.R, c.G, c.B);
         }
 
         private void PaintOverlay(Graphics g)

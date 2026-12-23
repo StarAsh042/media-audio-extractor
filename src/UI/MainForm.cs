@@ -197,6 +197,8 @@ namespace MediaAudioExtractor
             _wave.SelStart = 0;
             _wave.SelEnd = 0;
             _wave.Position = 0;
+            _wave.FxPreview = false;
+            _wave.FxPeaks = null;
             _syncing = true;
             try
             {

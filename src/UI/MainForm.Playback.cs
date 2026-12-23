@@ -60,6 +60,7 @@ namespace MediaAudioExtractor
             double pos = _wave.Position * 1000.0;
             if (pos >= _player.LengthMs - 50) { pos = 0; }
             if (pos < 0) { pos = 0; }
+            ApplyPreviewFilter(false);
             _player.PlayFrom(pos);
             // 打开音频设备失败时不再静默（例如没有声卡、设备被独占）
             string err2 = _player.LastError;
@@ -94,6 +95,7 @@ namespace MediaAudioExtractor
             _wave.Position = _wave.SelStart;
             _wave.Invalidate();
             UpdateTimeLabel();
+            ApplyPreviewFilter(true);
             _player.PlayRange(_wave.SelStart * 1000.0, _wave.SelEnd * 1000.0);
             string err = _player.LastError;
             if (!string.IsNullOrEmpty(err)) { SetDownStatus("⚠ " + err); }
@@ -220,6 +222,7 @@ namespace MediaAudioExtractor
             SetNumValue(_numEnd, _wave.SelEnd);
             _syncing = false;
             UpdateSelectionLabels();
+            UpdateFxPreview();
         }
 
         private void OnSelectionNumbers(object sender, EventArgs e)
@@ -361,6 +364,7 @@ namespace MediaAudioExtractor
             _wave.Peaks = _fullPeaks;
             _wave.PeakStart = 0;
             _wave.PeakEnd = dur;
+            UpdateFxPreview();
         }
 
         /// <summary>当前用的是否为整段包络。</summary>
@@ -434,6 +438,7 @@ namespace MediaAudioExtractor
                 _wave.Peaks = loaded;
                 _wave.PeakStart = a;
                 _wave.PeakEnd = b;
+                UpdateFxPreview();
             }
             else
             {

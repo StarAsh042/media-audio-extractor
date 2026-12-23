@@ -88,6 +88,8 @@ namespace MediaAudioExtractor
 
         private string _path;
         private double _lengthMs;
+        /// <summary>试听时附加的 ffmpeg 滤镜链（效果预览）；空表示原样播放。</summary>
+        public string AudioFilter;
         private double _startMs;          // 本次播放的起点 / 停止后的停留位置（毫秒）
         private double _pausedPosMs;      // 暂停瞬间的位置
         private double _pendingSeekMs = -1; // 暂停中 Seek 的目标位置
@@ -472,7 +474,12 @@ namespace MediaAudioExtractor
                     if (durSec < 0.05) { durSec = 0.05; }
                     args += " -t " + durSec.ToString("0.###", CultureInfo.InvariantCulture);
                 }
-                args += " -i " + CmdLine.Quote(_path) + " -vn -ar " + Rate + " -f s16le pipe:1";
+                args += " -i " + CmdLine.Quote(_path) + " -vn";
+                if (!string.IsNullOrEmpty(AudioFilter))
+                {
+                    args += " -af " + CmdLine.Quote(AudioFilter);
+                }
+                args += " -ar " + Rate + " -f s16le pipe:1";
 
                 ProcessStartInfo psi = new ProcessStartInfo(Tools.FfmpegPath, args);
                 psi.UseShellExecute = false;
