@@ -20,10 +20,11 @@ namespace MediaAudioExtractor
     // ------------------------------------------------------------------
     internal sealed class WaveOutPlayer : IDisposable, IAudioPlayer
     {
-        private const int Rate = 44100;                 // 统一输出 44.1kHz 单声道 16bit
+        private const int Rate = 44100;                 // 统一输出 44.1kHz 立体声 16bit
+        private const int Channels = 2;                 // 立体声：单声道下混会丢掉声像和左右差异
         private const int ChunkMs = 80;                 // 每块 80ms
-        private const int ChunkSamples = Rate * ChunkMs / 1000;
-        private const int ChunkBytes = ChunkSamples * 2;
+        private const int ChunkSamples = Rate * ChunkMs / 1000;   // 每块帧数
+        private const int ChunkBytes = ChunkSamples * 2 * Channels;
         private const int ChunkCount = 3;               // 三缓冲，避免块间断音
         private const int JoinTimeoutMs = 2000;
 
@@ -309,7 +310,7 @@ namespace MediaAudioExtractor
                 MMTIME t = new MMTIME();
                 t.wType = TIME_SAMPLES;
                 if (waveOutGetPosition(hwo, ref t, Marshal.SizeOf(typeof(MMTIME))) != 0) { return 0; }
-                if (t.wType == TIME_BYTES) { return (long)t.val / 2; }                   // 单声道 16bit：2 字节/采样
+                if (t.wType == TIME_BYTES) { return (long)t.val / (2 * Channels); }      // 16bit 立体声：4 字节/帧
                 if (t.wType == TIME_MS) { return (long)(t.val * (Rate / 1000.0)); }       // 毫秒兜底
                 return t.val;
             }
@@ -433,7 +434,7 @@ namespace MediaAudioExtractor
 
             WAVEFORMATEX fmt = new WAVEFORMATEX();
             fmt.wFormatTag = 1;                       // WAVE_FORMAT_PCM
-            fmt.nChannels = 1;
+            fmt.nChannels = Channels;
             fmt.nSamplesPerSec = (uint)Rate;
             fmt.wBitsPerSample = 16;
             fmt.nBlockAlign = (ushort)(fmt.nChannels * fmt.wBitsPerSample / 8);
@@ -477,7 +478,7 @@ namespace MediaAudioExtractor
                     if (durSec < 0.05) { durSec = 0.05; }
                     args += " -t " + durSec.ToString("0.###", CultureInfo.InvariantCulture);
                 }
-                args += " -i " + CmdLine.Quote(_path) + " -vn -ac 1 -ar " + Rate + " -f s16le pipe:1";
+                args += " -i " + CmdLine.Quote(_path) + " -vn -ar " + Rate + " -f s16le pipe:1";
 
                 ProcessStartInfo psi = new ProcessStartInfo(Tools.FfmpegPath, args);
                 psi.UseShellExecute = false;
@@ -560,7 +561,7 @@ namespace MediaAudioExtractor
                 try { got = input.Read(data, 0, data.Length); }
                 catch (Exception) { break; }
                 if (got <= 0) { break; }
-                if ((got & 1) == 1) { got--; }
+                got -= got % (2 * Channels);
                 if (got <= 0) { continue; }
 
                 // 已经过期（新的播放开始了）就立刻收手，绝不碰不属于自己的缓冲
@@ -589,7 +590,7 @@ namespace MediaAudioExtractor
                 h.dwFlags = h.dwFlags & ~WHDR_DONE;
                 Marshal.StructureToPtr(h, hdrs[i], false);
 
-                int samples = got / 2;
+                int samples = got / (2 * Channels);   // 帧数
 
                 // waveOutWrite 可能因「驱动已按位置播完、但头尚未交回」而返回
                 // WAVERR_STILLPLAYING(33)（暂停/继续/重新起播附近实测偶发）。
