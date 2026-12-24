@@ -46,7 +46,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = 'tools/ffmpeg-minimal-7.1-r1'
+          $tag = 'tools/ffmpeg-minimal-7.1-r2'
           $exe = Join-Path $env:RUNNER_TEMP 'ffmpeg-out/ffmpeg.exe'
           $sha = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToUpperInvariant()
           $size = (Get-Item $exe).Length

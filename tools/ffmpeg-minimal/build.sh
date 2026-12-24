@@ -34,6 +34,7 @@ cd "ffmpeg-${FFMPEG_VERSION}"
     --prefix="$WORK/install" \
     --enable-static --disable-shared \
     --enable-ffmpeg --disable-ffplay --disable-ffprobe \
+    --disable-autodetect \
     --disable-doc --disable-hwaccels --disable-devices \
     --disable-indevs --disable-outdevs --disable-debug \
     --disable-everything \
@@ -46,7 +47,8 @@ cd "ffmpeg-${FFMPEG_VERSION}"
     --enable-protocol=file,pipe,http,https,tls,data,subfile \
     --enable-parser=aac,ac3,eac3,dts,flac,h264,hevc,mp3,opus,vp9,av1 \
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
-    --pkg-config-flags=--static
+    --pkg-config-flags=--static \
+    --extra-ldflags='-static -static-libgcc -static-libpthread'
 
 make -j"$(nproc)"
 
@@ -74,6 +76,14 @@ done
 for f in highpass volume loudnorm afade aresample aformat; do
     grep -q " $f " "$WORK/filters.txt" || { echo "missing filter: $f" >&2; exit 1; }
 done
+
+# Gate 3: standalone exe, no MinGW runtime DLL dependencies.
+objdump -p "$OUT_DIR/ffmpeg.exe" | grep "DLL Name:" > "$WORK/dlls.txt"
+if grep -qiE "lib(winpthread|gcc|ssp|mp3lame|opus|z|iconv)" "$WORK/dlls.txt"; then
+    echo "unexpected runtime DLL dependency in minimal ffmpeg:" >&2
+    cat "$WORK/dlls.txt" >&2
+    exit 1
+fi
 
 echo "minimal ffmpeg gate passed:"
 ls -l "$OUT_DIR/ffmpeg.exe"
