@@ -58,7 +58,7 @@ cp ffmpeg.exe "$OUT_DIR/ffmpeg.exe"
 # Gate 1: LGPL only (no --enable-gpl / --enable-version3 / GPL v3 header).
 # FFmpeg's LGPL 2.1 -L text wraps "GNU Lesser General Public\nLicense", so
 # normalize whitespace before matching the license name.
-head -n 12 "$OUT_DIR/LICENSE.FFmpeg.txt" | tr '\n' ' ' | tr -s ' ' > "$WORK/license-head.txt"
+head -n 12 "$OUT_DIR/LICENSE.FFmpeg.txt" | tr -d '\r' | tr '\n' ' ' | tr -s ' ' > "$WORK/license-head.txt"
 grep -q "GNU Lesser General Public License" "$WORK/license-head.txt" || { echo "LGPL header missing"; exit 1; }
 if grep -qE "either version 3 of the License|GNU General Public License|--enable-gpl|--enable-version3" "$WORK/license-head.txt" "$OUT_DIR/buildconf.txt"; then
     echo "GPL option detected in minimal build" >&2
