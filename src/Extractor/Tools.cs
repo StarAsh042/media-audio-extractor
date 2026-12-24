@@ -8,16 +8,34 @@ using System.Threading;
 namespace MediaAudioExtractor
 {
     // ------------------------------------------------------------------
-    //  内置组件（yt-dlp / ffmpeg）：首次使用时解压到本地缓存目录
+    //  第三方命令行工具（yt-dlp / ffmpeg）：按清单校验后使用，不联网下载
+    //  解析顺序：MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR -> exe 旁挂 tools/ -> 用户级哈希化共享缓存
     // ------------------------------------------------------------------
     internal static class Tools
     {
         private static readonly object Sync = new object();
         private static string _dir;
+        private static string _ytDlpPath;
+        private static string _ffmpegPath;
+
+        public const string ToolsDirEnvVar = "MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR";
 
         public static string Dir { get { Ensure(); return _dir; } }
-        public static string YtDlpPath { get { return Path.Combine(Dir, "yt-dlp.exe"); } }
-        public static string FfmpegPath { get { return Path.Combine(Dir, "ffmpeg.exe"); } }
+        public static string YtDlpPath { get { Ensure(); return _ytDlpPath; } }
+        public static string FfmpegPath { get { Ensure(); return _ffmpegPath; } }
+
+        internal static string YtDlpSha256ForTest { get { return ToolManifest.YtDlpSha256; } }
+        internal static string FfmpegSha256ForTest { get { return ToolManifest.FfmpegSha256; } }
+
+        internal static string CacheDir
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "MediaAudioExtractor", "bin");
+            }
+        }
 
         public static void Ensure()
         {
@@ -25,12 +43,7 @@ namespace MediaAudioExtractor
             lock (Sync)
             {
                 if (_dir != null) { return; }
-                string dir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "MediaAudioExtractor", "bin");
-                Directory.CreateDirectory(dir);
-
-                // 首次解压可能有多个进程/多个自检实例同时开始：用命名互斥保护。
+                // 多个进程/多个自检实例可能同时解析：用命名互斥保护。
                 bool owned = false;
                 using (Mutex mutex = new Mutex(false, @"Local\MediaAudioExtractor.Tools"))
                 {
@@ -40,100 +53,198 @@ namespace MediaAudioExtractor
                         catch (AbandonedMutexException) { owned = true; }
                         if (!owned)
                         {
-                            throw new InvalidOperationException("等待内置组件准备超时，请稍后重试。");
+                            throw new InvalidOperationException("等待工具目录准备超时，请稍后重试。");
                         }
-                        ExtractEmbedded("yt-dlp.exe", Path.Combine(dir, "yt-dlp.exe"));
-                        ExtractEmbedded("ffmpeg.exe", Path.Combine(dir, "ffmpeg.exe"));
+                        _dir = ResolveDir();
                     }
                     finally
                     {
                         if (owned) { try { mutex.ReleaseMutex(); } catch (Exception) { } }
                     }
                 }
-                _dir = dir;
             }
+        }
+
+        private static string ResolveDir()
+        {
+            // 1) 显式覆盖：只接受该目录，不回退其它来源，也不写缓存。
+            string overrideDir = Environment.GetEnvironmentVariable(ToolsDirEnvVar);
+            if (!string.IsNullOrEmpty(overrideDir))
+            {
+                string overrideHint = "请确认 " + ToolsDirEnvVar + " 指向的目录包含匹配版本的 yt-dlp.exe 与 ffmpeg.exe。";
+                RequireVerified("环境变量 " + ToolsDirEnvVar + " 指向的目录",
+                                Path.Combine(overrideDir, "yt-dlp.exe"),
+                                Path.Combine(overrideDir, "ffmpeg.exe"), overrideHint);
+                return Path.GetFullPath(overrideDir);
+            }
+
+            // 2) 与 exe 同级的 tools/：便携发布形态，直接使用，不复制（避免 101 MB 双份占用）。
+            string appDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            string sideDir = Path.Combine(appDir, "tools");
+            string sideYt = Path.Combine(sideDir, "yt-dlp.exe");
+            string sideFf = Path.Combine(sideDir, "ffmpeg.exe");
+            if (File.Exists(sideYt) || File.Exists(sideFf))
+            {
+                string sideHint = "旁挂组件与程序清单不一致，请重新解压完整发布包（保持 exe 与 tools\\ 同级），" +
+                                  "或使用 " + ToolsDirEnvVar + " 指向已校验的工具目录。";
+                RequireVerified("程序旁挂目录 " + sideDir, sideYt, sideFf, sideHint);
+                return sideDir;
+            }
+
+            // 3) 用户级共享缓存：按工具哈希分版本，跨程序版本复用。
+            string cacheDir = CacheDir;
+            if (Directory.Exists(cacheDir))
+            {
+                string cachedYt = FindCachedTool(cacheDir, "yt-dlp", ToolManifest.YtDlpSha256);
+                string cachedFf = FindCachedTool(cacheDir, "ffmpeg", ToolManifest.FfmpegSha256);
+                if (cachedYt != null && cachedFf != null)
+                {
+                    _ytDlpPath = cachedYt;
+                    _ffmpegPath = cachedFf;
+                    return cacheDir;
+                }
+                // 旧命名缓存存在但不匹配时明确报错，不覆盖（避免破坏其它共存版本）。
+                string legacyYt = Path.Combine(cacheDir, "yt-dlp.exe");
+                string legacyFf = Path.Combine(cacheDir, "ffmpeg.exe");
+                if (File.Exists(legacyYt) || File.Exists(legacyFf))
+                {
+                    RequireVerified("共享缓存 " + cacheDir, legacyYt, legacyFf,
+                                    "旧缓存与当前程序清单不一致；请运行 --cli --install-tools 安装匹配版本的工具，" +
+                                    "或设置 " + ToolsDirEnvVar + "。程序不会覆盖或联网下载未校验的工具。");
+                }
+            }
+
+            throw new InvalidOperationException(
+                "找不到匹配版本的 yt-dlp / ffmpeg（不联网自动下载）。请将发布包中的 tools\\ 目录放在 exe 同级，" +
+                "或运行 --cli --install-tools 安装到共享缓存，" +
+                "或设置环境变量 " + ToolsDirEnvVar + " 指向已校验的工具目录。");
+        }
+
+        private static string FindCachedTool(string cacheDir, string name, string expect)
+        {
+            string[] candidates = new string[] {
+                Path.Combine(cacheDir, CachedName(name, expect)),
+                Path.Combine(cacheDir, name + ".exe")   // 兼容旧命名缓存
+            };
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                string actual = "";
+                if (IsVerified(candidates[i], expect, out actual)) { return candidates[i]; }
+            }
+            return null;
+        }
+
+        internal static string CachedName(string name, string sha256)
+        {
+            return name + "-" + sha256.Substring(0, 12).ToUpperInvariant() + ".exe";
         }
 
         /// <summary>
-        /// 内置组件的 SHA-256，与 tools/fetch-tools.ps1 里固定的版本一致。
-        /// 用于确认「解压出来的就是内嵌的那一份」。
+        /// 将已校验的工具复制到用户级共享缓存（按哈希命名），供多份程序共用；不联网。
         /// </summary>
-        private const string YtDlpSha256 = "66674953FE251B89F4D08C5F0E35E0728679BD67AB3D7D05C0562AF101DD3E7A";
-        private const string FfmpegSha256 = "2CE797A0F88D7F067180338FB227F7B1928EA727BD9A4D7A1D022F7C52AF71A3";
-
-        internal static string YtDlpSha256ForTest { get { return YtDlpSha256; } }
-        internal static string FfmpegSha256ForTest { get { return FfmpegSha256; } }
-
-        private static string ExpectedHash(string resourceName)
+        internal static void InstallToCache(string sourceDir)
         {
-            return resourceName.StartsWith("yt-dlp", StringComparison.OrdinalIgnoreCase)
-                 ? YtDlpSha256 : FfmpegSha256;
-        }
-
-        private static void ExtractEmbedded(string resourceName, string dest)
-        {
-            string expect = ExpectedHash(resourceName);
-            string stamp = dest + ".sha256";
-            if (File.Exists(dest) && StampMatches(stamp, dest, expect)) { return; }
-
-            if (File.Exists(dest))
+            if (string.IsNullOrEmpty(sourceDir) || !Directory.Exists(sourceDir))
             {
-                // 没有可信 stamp 时至少完整哈希一次；不能用「长度相同」冒充校验。
-                string actualExisting = "";
-                try { actualExisting = Sha256File(dest); }
-                catch (Exception) { }
-                if (string.Equals(actualExisting, expect, StringComparison.OrdinalIgnoreCase))
-                {
-                    WriteStamp(stamp, dest, expect);
-                    return;
-                }
+                throw new InvalidOperationException("工具目录不存在：" + sourceDir);
             }
+            string ytSrc = Path.Combine(sourceDir, "yt-dlp.exe");
+            string ffSrc = Path.Combine(sourceDir, "ffmpeg.exe");
+            string hint = "请提供与程序清单 SHA-256 一致的 yt-dlp.exe 与 ffmpeg.exe。";
+            CheckFile("指定目录 " + sourceDir, ytSrc, ToolManifest.YtDlpSha256, hint);
+            CheckFile("指定目录 " + sourceDir, ffSrc, ToolManifest.FfmpegSha256, hint);
+            Directory.CreateDirectory(CacheDir);
 
-            Assembly asm = Assembly.GetExecutingAssembly();
-            using (Stream s = asm.GetManifestResourceStream(resourceName))
+            bool owned = false;
+            using (Mutex mutex = new Mutex(false, @"Local\MediaAudioExtractor.Tools"))
             {
-                if (s == null)
-                {
-                    throw new InvalidOperationException("程序缺少内置组件：" + resourceName);
-                }
-
-                string tmp = dest + "." + Process.GetCurrentProcess().Id + "." +
-                             Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
                 try
                 {
-                    using (FileStream fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    try { owned = mutex.WaitOne(TimeSpan.FromMinutes(2)); }
+                    catch (AbandonedMutexException) { owned = true; }
+                    if (!owned)
                     {
-                        byte[] buf = new byte[1 << 20];
-                        int n;
-                        while ((n = s.Read(buf, 0, buf.Length)) > 0) { fs.Write(buf, 0, n); }
+                        throw new InvalidOperationException("等待工具目录准备超时，请稍后重试。");
                     }
-
-                    // 校验刚写出来的字节确实是内嵌的那一份（防解压损坏 / 磁盘出错）。
-                    string actual = Sha256File(tmp);
-                    if (!string.Equals(actual, expect, StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new InvalidOperationException(
-                            "内置组件 " + resourceName + " 校验失败（期望 " + expect + "，实际 " + actual + "）。" +
-                            "请重新下载本程序。");
-                    }
-
-                    if (File.Exists(dest))
-                    {
-                        try { File.Delete(dest); }
-                        catch (Exception ex)
-                        {
-                            throw new InvalidOperationException(
-                                "无法替换正在使用的内置组件 " + resourceName + "：" + ex.Message);
-                        }
-                    }
-                    File.Move(tmp, dest);
-                    WriteStamp(stamp, dest, expect);
+                    CopyVerified(ytSrc, Path.Combine(CacheDir, CachedName("yt-dlp", ToolManifest.YtDlpSha256)),
+                                 ToolManifest.YtDlpSha256);
+                    CopyVerified(ffSrc, Path.Combine(CacheDir, CachedName("ffmpeg", ToolManifest.FfmpegSha256)),
+                                 ToolManifest.FfmpegSha256);
                 }
                 finally
                 {
-                    try { if (File.Exists(tmp)) { File.Delete(tmp); } } catch (Exception) { }
+                    if (owned) { try { mutex.ReleaseMutex(); } catch (Exception) { } }
                 }
             }
+        }
+
+        private static void CopyVerified(string src, string dest, string expect)
+        {
+            string actual = "";
+            if (IsVerified(dest, expect, out actual)) { return; }
+            string tmp = dest + "." + Process.GetCurrentProcess().Id + "." +
+                         Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+            try
+            {
+                using (FileStream fin = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
+                using (FileStream fout = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    byte[] buf = new byte[1 << 20];
+                    int n;
+                    while ((n = fin.Read(buf, 0, buf.Length)) > 0) { fout.Write(buf, 0, n); }
+                }
+                actual = Sha256File(tmp);
+                if (!string.Equals(actual, expect, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        "复制 " + Path.GetFileName(src) + " 后 SHA-256 校验失败（期望 " + expect + "，实际 " + actual + "）。");
+                }
+                if (File.Exists(dest)) { File.Delete(dest); }
+                File.Move(tmp, dest);
+                WriteStamp(dest + ".sha256", dest, expect);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) { File.Delete(tmp); } } catch (Exception) { }
+            }
+        }
+
+        private static void RequireVerified(string source, string ytPath, string ffPath, string hint)
+        {
+            CheckFile(source, ytPath, ToolManifest.YtDlpSha256, hint);
+            CheckFile(source, ffPath, ToolManifest.FfmpegSha256, hint);
+            _ytDlpPath = ytPath;
+            _ffmpegPath = ffPath;
+        }
+
+        private static void CheckFile(string source, string path, string expect, string hint)
+        {
+            string name = Path.GetFileName(path);
+            if (!File.Exists(path))
+            {
+                throw new InvalidOperationException(source + " 缺少 " + name + "。" + hint);
+            }
+            string actual = "";
+            if (!IsVerified(path, expect, out actual))
+            {
+                throw new InvalidOperationException(
+                    name + " 校验失败（来源：" + source + "）\n  期望 SHA-256: " + expect +
+                    "\n  实际 SHA-256: " + actual + "\n" + hint);
+            }
+            WriteStamp(path + ".sha256", path, expect);
+        }
+
+        /// <summary>先尝试 stamp 快路径，否则完整 SHA-256 校验；不匹配时返回实际哈希。</summary>
+        private static bool IsVerified(string path, string expect, out string actual)
+        {
+            actual = "";
+            if (!File.Exists(path)) { return false; }
+            if (StampMatches(path + ".sha256", path, expect)) { return true; }
+            try { actual = Sha256File(path); }
+            catch (Exception) { return false; }
+            if (!string.Equals(actual, expect, StringComparison.OrdinalIgnoreCase)) { return false; }
+            WriteStamp(path + ".sha256", path, expect);
+            return true;
         }
 
         private static bool StampMatches(string stamp, string file, string expect)

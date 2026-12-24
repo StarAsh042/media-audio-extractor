@@ -35,7 +35,7 @@ namespace MediaAudioExtractor
             string args = "--no-warnings --newline --no-playlist --no-mtime" +
                           " --print-to-file " + CmdLine.Quote("%(title)s") + " " + CmdLine.Quote(titleFile) +
                           " --retries 10 --fragment-retries 10 --socket-timeout 20" +
-                          " --ffmpeg-location " + CmdLine.Quote(Tools.Dir) +
+                           " --ffmpeg-location " + CmdLine.Quote(Tools.FfmpegPath) +
                           " -f " + QualitySelector(quality) +
                           " -o " + CmdLine.Quote(template) + " " + CmdLine.Quote(url);
 
@@ -124,7 +124,7 @@ namespace MediaAudioExtractor
                 string args = "--no-warnings --newline --no-playlist --no-mtime" +
                               " --print-to-file " + CmdLine.Quote("%(title)s") + " " + CmdLine.Quote(titleFile) +
                               " --retries 10 --fragment-retries 10 --socket-timeout 20" +
-                              " --ffmpeg-location " + CmdLine.Quote(Tools.Dir) +
+                               " --ffmpeg-location " + CmdLine.Quote(Tools.FfmpegPath) +
                               " --merge-output-format mp4" +
                               " -f " + VideoQualitySelector(quality) +
                               " -o " + CmdLine.Quote(template) + " " + CmdLine.Quote(url);
@@ -575,7 +575,7 @@ namespace MediaAudioExtractor
                     "--no-warnings --newline --no-playlist --no-mtime" +
                     " --print-to-file " + CmdLine.Quote("%(title)s") + " " + CmdLine.Quote(titleFile) +
                     " --retries 10 --fragment-retries 10 --socket-timeout 20" +
-                    " --ffmpeg-location " + CmdLine.Quote(Tools.Dir) +
+                     " --ffmpeg-location " + CmdLine.Quote(Tools.FfmpegPath) +
                     " -f bestaudio/best -o " + CmdLine.Quote(template);
 
                 EmitLog("临时目录：" + tempDir);

@@ -21,7 +21,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
 
-      - name: Fetch embedded tools (yt-dlp + ffmpeg)
+      - name: Fetch pinned tools (yt-dlp + ffmpeg)
         shell: pwsh
         # PR 来自不可信分支时只下载并校验哈希，**不执行**这些二进制
         # （fetch-tools.ps1 末尾会跑 --version 做自检）
@@ -32,7 +32,7 @@ jobs:
             ./tools/fetch-tools.ps1
           }
 
-      - name: Build single-file exe
+      - name: Build thin exe with side-by-side tools
         shell: pwsh
         run: ./build.ps1
 
@@ -96,10 +96,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload artifact
+      - name: Upload artifact (exe + tools)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
         with:
           name: MediaAudioExtractor-${{ github.sha }}
-          path: dist/MediaAudioExtractor.exe
+          path: dist/
           if-no-files-found: error
           retention-days: 14

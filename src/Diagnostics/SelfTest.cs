@@ -536,6 +536,40 @@ namespace MediaAudioExtractor
                 try { Directory.Delete(kdir, true); } catch (Exception) { }
             });
 
+            // ---------------- 纯逻辑：工具清单与 fail-closed ----------------
+            RunCase(report, "ToolManifest / fail-closed", delegate
+            {
+                Eq(64, ToolManifest.YtDlpSha256.Length, "yt-dlp SHA-256 长度");
+                Eq(64, ToolManifest.FfmpegSha256.Length, "ffmpeg SHA-256 长度");
+                Eq(ToolManifest.YtDlpSha256, Tools.YtDlpSha256ForTest, "yt-dlp 清单一致");
+                Eq(ToolManifest.FfmpegSha256, Tools.FfmpegSha256ForTest, "ffmpeg 清单一致");
+                string tmp = NewTempDir();
+                try
+                {
+                    File.WriteAllText(Path.Combine(tmp, "yt-dlp.exe"), "not a real tool");
+                    File.WriteAllText(Path.Combine(tmp, "ffmpeg.exe"), "not a real tool");
+                    string prev = Environment.GetEnvironmentVariable(Tools.ToolsDirEnvVar);
+                    try
+                    {
+                        Environment.SetEnvironmentVariable(Tools.ToolsDirEnvVar, tmp);
+                        bool threw = false;
+                        try { Tools.Ensure(); }
+                        catch (InvalidOperationException e)
+                        {
+                            threw = true;
+                            True(e.Message.Contains(ToolManifest.YtDlpSha256), "错误信息含期望 SHA-256");
+                        }
+                        True(threw, "篡改工具目录必须 fail-closed");
+                        threw = false;
+                        try { Tools.InstallToCache(tmp); }
+                        catch (InvalidOperationException) { threw = true; }
+                        True(threw, "--install-tools 拒绝未校验工具");
+                    }
+                    finally { Environment.SetEnvironmentVariable(Tools.ToolsDirEnvVar, prev); }
+                }
+                finally { try { Directory.Delete(tmp, true); } catch (Exception) { } }
+            });
+
             // ---------------- 媒体链路（--media） ----------------
             if (media)
             {
