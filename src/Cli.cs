@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -36,6 +37,7 @@ namespace MediaAudioExtractor
 
             Dictionary<string, string> o = ParseArgs(args);
 
+            if (o.ContainsKey("install-tools")) { return DoInstallTools(o); }
             if (o.ContainsKey("peaks")) { return DoPeaks(o); }
             if (o.ContainsKey("preview")) { return DoPreview(o); }
             if (o.ContainsKey("cut")) { return DoCut(o); }
@@ -51,6 +53,7 @@ namespace MediaAudioExtractor
             Console.WriteLine("  --cli --full --url <网址> --out <目录> [--quality best|std|low]");
             Console.WriteLine("  --cli --preview <本地文件> --wav <输出.wav> [--rate 44100]");
             Console.WriteLine("  --cli --peaks <wav> [--buckets 1000]");
+            Console.WriteLine("  --install-tools [--tools-dir <目录>]  # 将已校验工具装入用户级共享缓存");
             Console.WriteLine("  --selftest [--media] [--selftest-out <报告路径>]");
             Console.WriteLine("  格式与码率：mp3 128/192/320（默认 192）、m4a 128/192/256（兼容源且无滤镜可直通）、");
             Console.WriteLine("              wav、flac（无损，不支持 --bitrate）、opus 64/96/128/160（默认 128）kbps");
@@ -59,6 +62,29 @@ namespace MediaAudioExtractor
         }
 
         // ---- 下载完整音频 ----
+        // ---- 安装已校验工具到共享缓存 ----
+        private static int DoInstallTools(Dictionary<string, string> o)
+        {
+            string dir = Get(o, "tools-dir");
+            if (string.IsNullOrEmpty(dir))
+            {
+                dir = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "tools");
+            }
+            try
+            {
+                Tools.InstallToCache(dir);
+                Console.WriteLine("已安装到共享缓存：" + Tools.CacheDir);
+                Console.WriteLine("  " + Tools.CachedName("yt-dlp", ToolManifest.YtDlpSha256));
+                Console.WriteLine("  " + Tools.CachedName("ffmpeg", ToolManifest.FfmpegSha256));
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("错误: " + e.Message);
+                return 1;
+            }
+        }
+
         private static int DoFull(Dictionary<string, string> o)
         {
             string url = Get(o, "url");

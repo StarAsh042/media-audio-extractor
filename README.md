@@ -2,12 +2,12 @@
 
 **v2.0.0** ｜ 作者 **StarAsh042** ｜ 许可 **MIT**
 
-> 一个单文件、免安装的 Windows 界面程序：粘贴视频网址（或直接选择本地音频/视频文件）→ 获取整段音频 → 在波形上拖动操作杆试听选取起止 → 裁剪导出。
-> 内置 yt-dlp 与 ffmpeg，不依赖 Python / Node / 系统 PATH；界面为固定的 **KX-9 野战走纸记录仪** 军机风格（单主题，不跟随系统明暗）。
+> 一个免安装、便携的 Windows 界面程序：粘贴视频网址（或直接选择本地音频/视频文件）→ 获取整段音频 → 在波形上拖动操作杆试听选取起止 → 裁剪导出。
+> 随包附带 yt-dlp 与 ffmpeg（旁挂 `tools/` 目录，不内嵌进 exe），不依赖 Python / Node / 系统 PATH；界面为固定的 **KX-9 野战走纸记录仪** 军机风格（单主题，不跟随系统明暗）。
 >
-> A single-file, portable Windows GUI tool: paste a video URL (or open a local audio/video file),
+> A portable Windows GUI tool: paste a video URL (or open a local audio/video file),
 > fetch the full audio track, pick a start/end range by dragging handles on the waveform, then export the clip.
-> yt-dlp and ffmpeg are embedded — no Python/Node required. The UI uses a fixed KX-9 field chart recorder theme.
+> yt-dlp and ffmpeg ship side-by-side in `tools/` — no Python/Node required. The UI uses a fixed KX-9 field chart recorder theme.
 
 ---
 
@@ -41,16 +41,18 @@ KX-9 单主题（固定军机风，不跟随系统明暗）：
 
 ## 快速开始
 
-### 方式一：直接使用构建好的程序
+### 方式一：直接使用构建好的发布目录
 
 ```
-dist\视频音频提取器.exe
+dist\MediaAudioExtractor.exe
+dist\tools\yt-dlp.exe
+dist\tools\ffmpeg.exe
 ```
 
-双击运行即可（Windows 10 / 11，依赖系统自带的 .NET Framework 4.x）。
+保持 `MediaAudioExtractor.exe` 与 `tools/` 在同一目录，双击运行即可（Windows 10 / 11，依赖系统自带的 .NET Framework 4.x）。
 
-> 首次运行会把内置组件解压到 `%LOCALAPPDATA%\MediaAudioExtractor\bin`（约 100 MB，仅一次，几秒），之后启动秒开。
-> 删除该目录不影响程序，下次运行会重新解压。
+> exe 本身不到 1 MB，两个工具约 101 MB 随包分发、完全离线可用；运行时按「环境变量 `MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR` → 同级 `tools/` → 用户级共享缓存 `%LOCALAPPDATA%\MediaAudioExtractor\bin`」的顺序查找，只接受 SHA-256 匹配的二进制（不联网下载）。
+> 旁挂工具直接使用、不复制到缓存，避免双份磁盘占用；如需让多个独立拷贝的 exe 共享一份工具，可运行 `MediaAudioExtractor.exe --cli --install-tools [--tools-dir <目录>]` 安装到共享缓存（按工具哈希分版本）。
 
 ### 方式二：从源码构建
 
@@ -58,10 +60,10 @@ dist\视频音频提取器.exe
 git clone https://github.com/StarAsh042/media-audio-extractor.git
 cd media-audio-extractor
 
-# 1) 获取内置组件（二进制不入库，脚本自动下载 yt-dlp 与 ffmpeg）
+# 1) 获取第三方组件（二进制不入库，脚本固定版本并校验 SHA-256）
 powershell -ExecutionPolicy Bypass -File tools\fetch-tools.ps1
 
-# 2) 编译（输出 dist\MediaAudioExtractor.exe，约 100 MB）
+# 2) 编译（输出薄 exe dist\MediaAudioExtractor.exe < 1 MB + dist\tools\ 约 101 MB）
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
@@ -69,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - `build.ps1` 在缺少 `tools\yt-dlp.exe` 或 `tools\ffmpeg.exe` 时会自动调用 `fetch-tools.ps1`。
 - `fetch-tools.ps1` **固定到具体版本并校验 SHA-256**（当前为 yt-dlp `2026.08.19`、ffmpeg `7.1`）。
   上游若发布新版本，脚本会校验失败并提示更新 —— 这是刻意的 fail-closed，避免悄悄换用未经审阅的二进制。
-  升级时改脚本顶部那四个变量即可；`-NoRun` 可只下载校验、不执行它们。
+  升级时同步改脚本顶部那四个变量与 `src/Core/ToolManifest.cs` 的对应常量（`build.ps1` 会校验两处一致）；`-NoRun` 可只下载校验、不执行它们。
 - 源码为 **C# 5** 语法（兼容自带编译器）：请勿使用字符串插值、`?.`、表达式体成员等新语法。
 
 ## 使用说明
@@ -141,6 +143,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 # 其它工具
 视频音频提取器.exe --cli --preview <本地文件> --wav <输出.wav> [--rate 44100]
 视频音频提取器.exe --cli --peaks <wav> [--buckets 1000]
+视频音频提取器.exe --cli --install-tools [--tools-dir <目录>]   # 将已校验工具装入共享缓存
 ```
 
 | 参数 | 说明 |
@@ -218,7 +221,7 @@ media-audio-extractor/
 │   ├── fetch-tools.ps1            # 下载 yt-dlp / ffmpeg（二进制不入库）
 │   └── README.md                  # 组件来源与许可证
 ├── docs/images/                   # README 截图
-├── build.ps1                      # 一键构建（csc 内嵌组件生成单文件 exe）
+├── build.ps1                      # 一键构建（薄 exe + dist\tools\ 旁挂，校验版本与哈希）
 ├── dist/                          # 构建产物（已 gitignore）
 ├── CHANGELOG.md
 ├── LICENSE                        # MIT
@@ -231,7 +234,7 @@ media-audio-extractor/
 
 ```powershell
 MediaAudioExtractor.exe --selftest [--selftest-out 报告.txt]     # 纯逻辑用例（不依赖内置组件/网络）
-MediaAudioExtractor.exe --selftest --media                      # 追加媒体链路用例（需内置 ffmpeg，不联网）
+MediaAudioExtractor.exe --selftest --media                      # 追加媒体链路用例（需旁挂/缓存 ffmpeg，不联网）
 MediaAudioExtractor.exe --dumpui  shot.png [light|dark]   # 离屏渲染并校验控件越界/重叠（主题参数仅为兼容保留）
 MediaAudioExtractor.exe --themetest shot.png              # 校验单主题一致性、文字对比度与自绘部件完整性
 MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark] [第二个来源]
@@ -245,7 +248,7 @@ MediaAudioExtractor.exe --uiauto "来源" "输出目录" 0 shot.png [light|dark]
 「来源」既可以是网址，也可以是本地文件路径（自检全程无需外网，可配合本地 HTTP 服务使用）。
 
 CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest`（纯逻辑）、`--dumpui`、`--themetest`；
-`--selftest --media` 只在非 PR 的 push / 手动触发时运行（PR 来自不可信分支，只下载校验内置组件、不执行它们）。
+`--selftest --media` 只在非 PR 的 push / 手动触发时运行（PR 来自不可信分支，只下载校验组件、不执行它们）。
 任一步失败都会把报告与截图作为 artifact 上传。
 
 ## 已知限制
@@ -267,5 +270,4 @@ CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) —— The Unlicense
 - [FFmpeg](https://ffmpeg.org/)（gyan.dev essentials build）—— **GPL**（启用了 x264/x265 等 GPL 组件）
 
-若你要再分发打包好的 exe，请一并遵守 GPL 的相关要求（提供对应源码或获取途径）。
-
+若你要再分发发布目录（exe + `tools/`），请一并遵守 GPL 的相关要求（提供对应源码或获取途径）。

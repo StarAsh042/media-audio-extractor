@@ -146,7 +146,7 @@ namespace MediaAudioExtractor
                 {
                     _toolsReady = true;
                     SetDownStatus("组件就绪");
-                    AppendLog("内置组件已就绪：" + Tools.Dir);
+                    AppendLog("工具已就绪：" + Tools.Dir);
                     RefreshUiState();
                 });
             }
