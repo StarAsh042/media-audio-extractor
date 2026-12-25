@@ -26,28 +26,12 @@ rm -rf "ffmpeg-${FFMPEG_VERSION}"
 tar -xf "$TAR"
 cd "ffmpeg-${FFMPEG_VERSION}"
 
-# Force pkg-config to resolve lame/opus to their static .a archives (MSYS2
-# ships both .a and .dll.a; otherwise the import library wins and ffmpeg.exe
-# would require libmp3lame-0.dll / libopus-0.dll at runtime).
-PKG_DIR="$WORK/pkgconfig"
-mkdir -p "$PKG_DIR"
-cat > "$PKG_DIR/lame.pc" <<EOF
-prefix=/ucrt64
-Name: lame
-Description: LAME MP3 encoder (static)
-Version: 3.100
-Libs: /ucrt64/lib/libmp3lame.a
-Cflags: -I/ucrt64/include/lame
-EOF
-cat > "$PKG_DIR/opus.pc" <<EOF
-prefix=/ucrt64
-Name: opus
-Description: Opus codec (static)
-Version: 1.5.2
-Libs: /ucrt64/lib/libopus.a
-Cflags: -I/ucrt64/include/opus
-EOF
-export PKG_CONFIG_LIBDIR="$PKG_DIR"
+# MSYS2 ships both libmp3lame.a and libmp3lame.dll.a (same for opus).
+# Put ONLY the static .a archives in a dedicated -L directory searched first,
+# so -lmp3lame/-lopus/-lwinpthread resolve to static code instead of DLL imports.
+LIB_DIR="$WORK/staticlibs"
+mkdir -p "$LIB_DIR"
+cp /ucrt64/lib/libmp3lame.a /ucrt64/lib/libopus.a /ucrt64/lib/libwinpthread.a "$LIB_DIR/"
 
 # --disable-everything removes all codecs/filters/demuxers/muxers/parsers/
 # bsfs/protocols, then we whitelist exactly what the application and yt-dlp
@@ -71,8 +55,7 @@ export PKG_CONFIG_LIBDIR="$PKG_DIR"
     --enable-parser=aac,ac3,eac3,dts,flac,h264,hevc,mp3,opus,vp9,av1 \
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
     --pkg-config-flags=--static \
-    --extra-ldflags='-static-libgcc -Wl,--as-needed' \
-    --extra-libs='/ucrt64/lib/libwinpthread.a' || {
+    --extra-ldflags="-L$LIB_DIR -static-libgcc -Wl,--as-needed" || {
     echo "configure failed; errors from ffbuild/config.log:" >&2
     grep -n -i -E 'error:|failed|undefined reference|cannot find|not found' ffbuild/config.log | tail -40 >&2
     tail -20 ffbuild/config.log >&2
