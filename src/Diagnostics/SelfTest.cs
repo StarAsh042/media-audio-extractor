@@ -669,6 +669,45 @@ namespace MediaAudioExtractor
                         True(flogs.ToString().Contains("强制重编码为 AAC"), "日志说明 m4a 有滤镜改走 AAC");
                     });
 
+                    RunCase(report, "媒体：本地载入解码与波形峰值", delegate
+                    {
+                        Tools.Ensure();
+                        Extractor ex = new Extractor();
+                        string[] sources = new string[] { wav, m4aFromWav };
+                        for (int i = 0; i < sources.Length; i++)
+                        {
+                            string src = sources[i];
+                            double dur = Extractor.ProbeDuration(src);
+                            True(dur > 0.5, Path.GetExtension(src) + " 时长探测: " + dur);
+                            string outWav = Path.Combine(mediaDir, "decode-" + i + ".wav");
+                            float[] peaks = ex.DecodeWithPeaks(src, outWav, 22050, 256, dur,
+                                                               CancellationToken.None, null);
+                            True(peaks != null && peaks.Length == 256, "峰值数组 256 桶");
+                            bool anyPeak = false;
+                            for (int k = 0; k < peaks.Length; k++)
+                            {
+                                if (peaks[k] > 0.001f) { anyPeak = true; break; }
+                            }
+                            True(anyPeak, "峰值非全零");
+                            True(File.Exists(outWav) && new FileInfo(outWav).Length > 44, "解码 WAV 非空");
+                            float[] rebuilt = ex.BuildPeaks(outWav, 256);
+                            True(rebuilt != null && rebuilt.Length == 256, "WAV 重读峰值 256 桶");
+                        }
+
+                        // 试听播放器走 -f s16le pipe:1 流式解码，同样依赖 s16le 复用器
+                        string[] probeSrcs = new string[] { wav, m4aFromWav };
+                        for (int i = 0; i < probeSrcs.Length; i++)
+                        {
+                            string cmd = "-hide_banner -loglevel error -nostdin -ss 0 -t 0.2" +
+                                         " -i " + CmdLine.Quote(probeSrcs[i]) + " -vn -ar 22050 -f s16le pipe:1";
+                            bool gotPcm = false;
+                            int code = ProcessRunner.Run(Tools.FfmpegPath, cmd, CancellationToken.None,
+                                delegate(string line) { if (line != null) { gotPcm = true; } }, null);
+                            Eq(0, code, "流式 PCM 解码退出码 " + Path.GetExtension(probeSrcs[i]));
+                            True(gotPcm, "流式 PCM 有输出 " + Path.GetExtension(probeSrcs[i]));
+                        }
+                    });
+
                     RunCase(report, "媒体：取消导出无残留", delegate
                     {
                         Tools.Ensure();

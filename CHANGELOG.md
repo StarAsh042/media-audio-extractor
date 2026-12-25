@@ -12,6 +12,10 @@
 - **运行时共享缓存按工具哈希分版本**：`%LOCALAPPDATA%\MediaAudioExtractor\bin` 下按 `<名称>-<SHA-256前12位>.exe` 存放，跨程序版本复用；兼容旧命名的已校验缓存，不重复拷贝；旁挂 `tools/` 直接读取、不复制，避免双份磁盘占用。
 - **工具清单单一契约**：`src/Core/ToolManifest.cs` 与 `tools/fetch-tools.ps1` 固定同一套版本与 SHA-256，`build.ps1` 在编译前校验两处一致及工具文件哈希，漂移即失败（fail-closed）。
 
+### 修复
+
+- **本地文件载入失败（ffmpeg 退出码 -22）**：精简 FFmpeg 构建脚本把 `s16le` 复用器/解复用器写成了 configure 组件名 `s16le`（FFmpeg 7.1 实际组件名为 `pcm_s16le`，未知组件会被静默忽略），导致波形渐进解码与流式试听的 `-f s16le pipe:1` 报 `Requested output format 's16le' is not known`。改为 `pcm_s16le` 并发布新固定版本 `tools/ffmpeg-minimal-7.1-r3`；同时移除 FFmpeg 7.1 已不存在的 `dash` 解复用器白名单项，新增构建门禁校验 `config.mak` 与二进制 `-muxers`/`-demuxers` 中实际存在所需格式，`--selftest --media` 增加本地解码与波形峰值用例。
+
 ### 新增
 
 - 环境变量 `MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR`：指向已校验工具目录，优先于旁挂与缓存，便于离线/企业部署。

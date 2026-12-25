@@ -23,8 +23,8 @@ $ffmpeg = Join-Path $tools 'ffmpeg.exe'
 # ---- 固定版本与校验值（升级时同步改这四处，并重新跑一次本脚本核对） ----
 $YtDlpVersion = '2026.08.19'
 $YtDlpSha256 = '66674953FE251B89F4D08C5F0E35E0728679BD67AB3D7D05C0562AF101DD3E7A'
-$FfmpegTag = 'tools/ffmpeg-minimal-7.1-r2'
-$FfmpegSha256 = 'DF5F625D8C0DC017C4FB9A0475F10FAD48AC8B59BF8F7748AD0A5F3CCE1171C6'
+$FfmpegTag = 'tools/ffmpeg-minimal-7.1-r3'
+$FfmpegSha256 = 'C319F3CF3EB2367E0DABF0DACB718D7923880DEE538B549E4EC70D6796337CF6'
 
 $YtDlpUrl = "https://github.com/yt-dlp/yt-dlp/releases/download/$YtDlpVersion/yt-dlp.exe"
 $FfmpegUrl = "https://github.com/StarAsh042/media-audio-extractor/releases/download/$FfmpegTag/ffmpeg.exe"

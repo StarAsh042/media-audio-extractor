@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File tools\fetch-tools.ps1
 
 - 编译器使用 Windows 自带的 `csc.exe`（.NET Framework 4.x），**无需安装 Visual Studio / .NET SDK**。
 - `build.ps1` 在缺少 `tools\yt-dlp.exe` 或 `tools\ffmpeg.exe` 时会自动调用 `fetch-tools.ps1`。
- - `fetch-tools.ps1` **固定到具体版本并校验 SHA-256**（当前为 yt-dlp `2026.08.19`、精简 ffmpeg `tools/ffmpeg-minimal-7.1-r2`）。
+  - `fetch-tools.ps1` **固定到具体版本并校验 SHA-256**（当前为 yt-dlp `2026.08.19`、精简 ffmpeg `tools/ffmpeg-minimal-7.1-r3`）。
   上游若发布新版本，脚本会校验失败并提示更新 —— 这是刻意的 fail-closed，避免悄悄换用未经审阅的二进制。
   升级时同步改脚本顶部那四个变量与 `src/Core/ToolManifest.cs` 的对应常量（`build.ps1` 会校验两处一致）；`-NoRun` 可只下载校验、不执行它们。
 - 源码为 **C# 5** 语法（兼容自带编译器）：请勿使用字符串插值、`?.`、表达式体成员等新语法。
