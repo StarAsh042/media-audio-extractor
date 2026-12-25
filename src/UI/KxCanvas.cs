@@ -2029,6 +2029,37 @@ namespace MediaAudioExtractor
         }
 
         // ---------------- 监听响应铭牌（填充监控列下方留白） ----------------
+        /// <summary>RESPONSE 铭牌的听感关键频率刻度（Hz），与竖网格线一一对应。</summary>
+        public static readonly double[] ResponseTicksHz = { 20.0, 100.0, 1000.0, 5000.0, 20000.0 };
+
+        /// <summary>把频率映射到 RESPONSE 对数横轴位置 0..1（静态层与动态层共用）。</summary>
+        public static double ResponseT(double hz)
+        {
+            double span = Math.Log(SpectrumTap.BandHighHz / SpectrumTap.BandLowHz);
+            double t = Math.Log(hz / SpectrumTap.BandLowHz) / span;
+            if (t < 0) { t = 0; }
+            if (t > 1) { t = 1; }
+            return t;
+        }
+
+        /// <summary>第 band 个对数频段的中心频率（Hz）。</summary>
+        public static double ResponseBandCenterHz(int band)
+        {
+            return SpectrumTap.BandLowHz *
+                   Math.Pow(SpectrumTap.BandHighHz / SpectrumTap.BandLowHz,
+                            (band + 0.5) / SpectrumTap.Bands);
+        }
+
+        /// <summary>RESPONSE 刻度的短标签。</summary>
+        public static string ResponseTickLabel(double hz)
+        {
+            if (hz >= 20000.0) { return "20k"; }
+            if (hz >= 5000.0) { return "5k"; }
+            if (hz >= 1000.0) { return "1k"; }
+            if (hz >= 100.0) { return "100"; }
+            return "20";
+        }
+
         public static void ResponsePlate(Graphics g, Rectangle r)
         {
             if (r.Width < 140 || r.Height < 64) { return; }
@@ -2080,11 +2111,14 @@ namespace MediaAudioExtractor
             InkText(g, "RESPONSE", Kx9.Stencil8, Color.FromArgb(62, 51, 36), r.X + 16f, r.Y + 6f);
 
             Rectangle chart = ResponseChartRect(r);
+            // 窄缩放下只保留两端刻度，避免中间数字挤在一起
+            bool simpleTicks = chart.Width < 120;
             using (Pen grid = new Pen(Color.FromArgb(70, 107, 92, 66)))
             {
-                for (int i = 0; i <= 4; i++)
+                for (int i = 0; i < ResponseTicksHz.Length; i++)
                 {
-                    int gx = chart.X + chart.Width * i / 4;
+                    if (simpleTicks && i > 0 && i < ResponseTicksHz.Length - 1) { continue; }
+                    int gx = chart.X + (int)Math.Round(ResponseT(ResponseTicksHz[i]) * (chart.Width - 1));
                     g.DrawLine(grid, gx, chart.Y, gx, chart.Bottom);
                 }
                 for (int i = 0; i <= 2; i++)
@@ -2095,12 +2129,18 @@ namespace MediaAudioExtractor
             }
             Color axInk = Color.FromArgb(84, 70, 48);
             float labelY = chart.Bottom + 2f;
-            InkTextCenter(g, "20", Kx9.Stencil8, axInk,
-                new RectangleF(chart.X + 2f - 16f, labelY, 32f, 14f));
-            InkTextCenter(g, "1k", Kx9.Stencil8, axInk,
-                new RectangleF(chart.X + chart.Width / 2f - 16f, labelY, 32f, 14f));
-            InkTextCenter(g, "20k", Kx9.Stencil8, axInk,
-                new RectangleF(chart.Right - 4f - 16f, labelY, 32f, 14f));
+            for (int i = 0; i < ResponseTicksHz.Length; i++)
+            {
+                if (simpleTicks && i > 0 && i < ResponseTicksHz.Length - 1) { continue; }
+                double hz = ResponseTicksHz[i];
+                float cx = chart.X + (float)ResponseT(hz) * (chart.Width - 1);
+                const float boxW = 32f;
+                float left = cx - boxW / 2f;
+                if (left < r.X + 4f) { left = r.X + 4f; }
+                if (left + boxW > r.Right - 4f) { left = r.Right - 4f - boxW; }
+                InkTextCenter(g, ResponseTickLabel(hz), Kx9.Stencil8, axInk,
+                    new RectangleF(left, labelY, boxW, 14f));
+            }
         }
 
         /// <summary>RESPONSE 铭牌内曲线区域的矩形（与 ResponsePlate 的排版保持一致）。</summary>
@@ -2141,13 +2181,15 @@ namespace MediaAudioExtractor
             Point[] pts = new Point[count];
             for (int i = 0; i < count; i++)
             {
-                double t = i / (double)(count - 1);
+                double u = i / (double)(count - 1);
+                double t = (bands != null && bands.Length == SpectrumTap.Bands)
+                         ? ResponseT(ResponseBandCenterHz(i)) : u;
                 double gain;
                 if (bands == null)
                 {
-                    if (t < 0.13) { double u = (0.13 - t) / 0.13; gain = 0.84 - u * u * 0.62; }
-                    else if (t > 0.85) { double u = (t - 0.85) / 0.15; gain = 0.84 - u * u * 0.62; }
-                    else { gain = 0.84 - Math.Abs(t - 0.49) * 0.05; }
+                    if (u < 0.13) { double q = (0.13 - u) / 0.13; gain = 0.84 - q * q * 0.62; }
+                    else if (u > 0.85) { double q = (u - 0.85) / 0.15; gain = 0.84 - q * q * 0.62; }
+                    else { gain = 0.84 - Math.Abs(u - 0.49) * 0.05; }
                 }
                 else
                 {

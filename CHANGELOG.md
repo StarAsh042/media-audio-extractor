@@ -11,6 +11,7 @@
 - **工具改为旁挂分发，exe 瘦身至 < 1 MB**：`yt-dlp.exe` 与 `ffmpeg.exe` 不再内嵌为 Win32 资源，构建时复制到 `dist\tools` 与 `MediaAudioExtractor.exe` 一起发布；CI artifact 上传整个 `dist`。版本升级只改动自有代码时，发版差量从约 102 MB 降到 < 1 MB，且完全离线可用。
 - **运行时共享缓存按工具哈希分版本**：`%LOCALAPPDATA%\MediaAudioExtractor\bin` 下按 `<名称>-<SHA-256前12位>.exe` 存放，跨程序版本复用；兼容旧命名的已校验缓存，不重复拷贝；旁挂 `tools/` 直接读取、不复制，避免双份磁盘占用。
 - **工具清单单一契约**：`src/Core/ToolManifest.cs` 与 `tools/fetch-tools.ps1` 固定同一套版本与 SHA-256，`build.ps1` 在编译前校验两处一致及工具文件哈希，漂移即失败（fail-closed）。
+- **RESPONSE 频率刻度校准与补标**：横轴刻度由 `20 / 1k / 20k`（其中 `1k` 误置于对数轴中点 632.5 Hz）改为按真实对数位置排列的 `20 / 100 / 1k / 5k / 20k`，竖网格线与刻度对齐；曲线横坐标改按频段中心频率对数定位，消除约半个频段的偏移。
 
 ### 修复
 
