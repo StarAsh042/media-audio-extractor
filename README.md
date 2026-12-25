@@ -3,7 +3,7 @@
 **v2.0.0** ｜ 作者 **StarAsh042** ｜ 许可 **MIT**
 
 > 一个免安装、便携的 Windows 界面程序：粘贴视频网址（或直接选择本地音频/视频文件）→ 获取整段音频 → 在波形上拖动操作杆试听选取起止 → 裁剪导出。
-> 随包附带 yt-dlp 与 ffmpeg（旁挂 `tools/` 目录，不内嵌进 exe），不依赖 Python / Node / 系统 PATH；界面为固定的 **KX-9 野战走纸记录仪** 军机风格（单主题，不跟随系统明暗）。
+> 随包附带 yt-dlp 与精简 LGPL 版 ffmpeg（旁挂 `tools/` 目录，不内嵌进 exe），不依赖 Python / Node / 系统 PATH；界面为固定的 **KX-9 野战走纸记录仪** 军机风格（单主题，不跟随系统明暗）。
 >
 > A portable Windows GUI tool: paste a video URL (or open a local audio/video file),
 > fetch the full audio track, pick a start/end range by dragging handles on the waveform, then export the clip.
@@ -51,7 +51,7 @@ dist\tools\ffmpeg.exe
 
 保持 `MediaAudioExtractor.exe` 与 `tools/` 在同一目录，双击运行即可（Windows 10 / 11，依赖系统自带的 .NET Framework 4.x）。
 
-> exe 本身不到 1 MB，两个工具约 101 MB 随包分发、完全离线可用；运行时按「环境变量 `MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR` → 同级 `tools/` → 用户级共享缓存 `%LOCALAPPDATA%\MediaAudioExtractor\bin`」的顺序查找，只接受 SHA-256 匹配的二进制（不联网下载）。
+> exe 本身不到 1 MB，两个工具合计约 23 MB（yt-dlp 17 MB + 精简静态 ffmpeg 5.7 MB）随包分发、完全离线可用；运行时按「环境变量 `MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR` → 同级 `tools/` → 用户级共享缓存 `%LOCALAPPDATA%\MediaAudioExtractor\bin`」的顺序查找，只接受 SHA-256 匹配的二进制（不联网下载）。
 > 旁挂工具直接使用、不复制到缓存，避免双份磁盘占用；如需让多个独立拷贝的 exe 共享一份工具，可运行 `MediaAudioExtractor.exe --cli --install-tools [--tools-dir <目录>]` 安装到共享缓存（按工具哈希分版本）。
 
 ### 方式二：从源码构建
@@ -63,13 +63,13 @@ cd media-audio-extractor
 # 1) 获取第三方组件（二进制不入库，脚本固定版本并校验 SHA-256）
 powershell -ExecutionPolicy Bypass -File tools\fetch-tools.ps1
 
-# 2) 编译（输出薄 exe dist\MediaAudioExtractor.exe < 1 MB + dist\tools\ 约 101 MB）
-powershell -ExecutionPolicy Bypass -File build.ps1
+# 2) 编译（输出薄 exe dist\MediaAudioExtractor.exe < 1 MB + dist\tools\ 约 23 MB）
+ powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
 - 编译器使用 Windows 自带的 `csc.exe`（.NET Framework 4.x），**无需安装 Visual Studio / .NET SDK**。
 - `build.ps1` 在缺少 `tools\yt-dlp.exe` 或 `tools\ffmpeg.exe` 时会自动调用 `fetch-tools.ps1`。
-- `fetch-tools.ps1` **固定到具体版本并校验 SHA-256**（当前为 yt-dlp `2026.08.19`、ffmpeg `7.1`）。
+ - `fetch-tools.ps1` **固定到具体版本并校验 SHA-256**（当前为 yt-dlp `2026.08.19`、精简 ffmpeg `tools/ffmpeg-minimal-7.1-r2`）。
   上游若发布新版本，脚本会校验失败并提示更新 —— 这是刻意的 fail-closed，避免悄悄换用未经审阅的二进制。
   升级时同步改脚本顶部那四个变量与 `src/Core/ToolManifest.cs` 的对应常量（`build.ps1` 会校验两处一致）；`-NoRun` 可只下载校验、不执行它们。
 - 源码为 **C# 5** 语法（兼容自带编译器）：请勿使用字符串插值、`?.`、表达式体成员等新语法。
@@ -219,6 +219,8 @@ media-audio-extractor/
 │   └── ui/                        # 内嵌 UI 离线烘焙位图（喇叭罩、金属颗粒、纸纤维贴图）
 ├── tools/
 │   ├── fetch-tools.ps1            # 下载 yt-dlp / ffmpeg（二进制不入库）
+│   ├── ffmpeg-minimal/            # 精简 LGPL FFmpeg 的复现构建脚本与来源说明
+│   ├── LICENSE.FFmpeg.txt         # 精简 ffmpeg 的 LGPL 许可原文（ffmpeg -L）
 │   └── README.md                  # 组件来源与许可证
 ├── docs/images/                   # README 截图
 ├── build.ps1                      # 一键构建（薄 exe + dist\tools\ 旁挂，校验版本与哈希）
@@ -268,6 +270,6 @@ CI（`.github/workflows/build.yml`）每次 push / PR 都会运行：`--selftest
 内置的第三方组件：
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) —— The Unlicense
-- [FFmpeg](https://ffmpeg.org/)（gyan.dev essentials build）—— **GPL**（启用了 x264/x265 等 GPL 组件）
+ - [FFmpeg](https://ffmpeg.org/)（[精简 LGPL 7.1 构建](tools/ffmpeg-minimal/SOURCES.md)）—— **LGPL 2.1 或更高版本**（许可原文见 [LICENSE.FFmpeg.txt](tools/LICENSE.FFmpeg.txt)）
 
-若你要再分发发布目录（exe + `tools/`），请一并遵守 GPL 的相关要求（提供对应源码或获取途径）。
+若你要再分发发布目录（exe + `tools/`），请按 LGPL 第 6 条随附许可文本、构建脚本与源码获取途径（详见 [SOURCES.md](tools/ffmpeg-minimal/SOURCES.md) 与 [THIRD-PARTY-NOTICES.md](tools/ffmpeg-minimal/THIRD-PARTY-NOTICES.md)）。

@@ -11,8 +11,8 @@ namespace MediaAudioExtractor
     {
         public const string YtDlpVersion = "2026.08.19";
         public const string YtDlpSha256 = "66674953FE251B89F4D08C5F0E35E0728679BD67AB3D7D05C0562AF101DD3E7A";
-        public const string FfmpegVersion = "7.1";
-        public const string FfmpegSha256 = "2CE797A0F88D7F067180338FB227F7B1928EA727BD9A4D7A1D022F7C52AF71A3";
+        public const string FfmpegVersion = "tools/ffmpeg-minimal-7.1-r2";
+        public const string FfmpegSha256 = "DF5F625D8C0DC017C4FB9A0475F10FAD48AC8B59BF8F7748AD0A5F3CCE1171C6";
 
         public static string ExpectedHash(string name)
         {

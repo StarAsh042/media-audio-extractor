@@ -2,8 +2,6 @@ name: ffmpeg-minimal
 
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/minimal-ffmpeg-lgpl]
 
 # 该工作流只用于维护者手动重建并发布固定版本的精简 ffmpeg.exe；
 # 运行时程序依然严格 fail-closed，绝不联网下载。
