@@ -1,0 +1,68 @@
+name: ffmpeg-minimal
+
+on:
+  workflow_dispatch:
+
+# 该工作流只用于维护者手动重建并发布固定版本的精简 ffmpeg.exe；
+# 运行时程序依然严格 fail-closed，绝不联网下载。
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build minimal LGPL ffmpeg.exe
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e   # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            tar
+            xz
+            diffutils
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-lame
+            mingw-w64-ucrt-x86_64-mpg123
+            mingw-w64-ucrt-x86_64-opus
+
+      - name: Build minimal ffmpeg and run license/feature gate
+        shell: msys2 {0}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg-out"
+          ./tools/ffmpeg-minimal/build.sh "$RUNNER_TEMP/ffmpeg-out"
+
+      - name: Publish pinned asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = 'tools/ffmpeg-minimal-7.1-r2'
+          $exe = Join-Path $env:RUNNER_TEMP 'ffmpeg-out/ffmpeg.exe'
+          $sha = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToUpperInvariant()
+          $size = (Get-Item $exe).Length
+          Write-Host "ffmpeg.exe SHA-256: $sha ($size bytes)"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --prerelease --title 'Pinned minimal FFmpeg 7.1 (LGPL)' `
+              --notes 'Reproducible minimal LGPL ffmpeg.exe built from tools/ffmpeg-minimal/build.sh'
+          }
+          gh release upload $tag $exe --clobber
+
+      - name: Upload build audit artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        with:
+          name: ffmpeg-minimal-audit-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ffmpeg-out/LICENSE.FFmpeg.txt
+            ${{ runner.temp }}/ffmpeg-out/buildconf.txt
+          if-no-files-found: error
+          retention-days: 30

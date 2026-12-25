@@ -6,6 +6,8 @@
 
 ### 变更
 
+- **ffmpeg 改为自建精简 LGPL 静态构建**：由 CI（MSYS2 UCRT64）从 FFmpeg 7.1 固定源码构建，仅保留业务所需编码器（aac/flac/libmp3lame/libopus/pcm_s16le）与滤镜（highpass/volume/loudnorm/afade 及自动插入滤镜），全静态链接、无 MinGW 运行时 DLL 依赖、不引入 GPL 组件；`ffmpeg.exe` 从 87.6 MB 降到 6.0 MB，发布目录合计从约 106 MB 降到约 23 MB。许可由 GPL 变为 **LGPL 2.1 或更高版本**，随包提供 `tools/LICENSE.FFmpeg.txt` 与可复现构建脚本（`tools/ffmpeg-minimal/`）；构建门禁同时校验 LGPL 许可文本、编解码器/滤镜齐全与无运行时 DLL 依赖。
+- **低风险清理**：移除无引用的 `Limits.MaxFadeSeconds` 死常量，精简三个文件中的模板 `using`。
 - **工具改为旁挂分发，exe 瘦身至 < 1 MB**：`yt-dlp.exe` 与 `ffmpeg.exe` 不再内嵌为 Win32 资源，构建时复制到 `dist\tools` 与 `MediaAudioExtractor.exe` 一起发布；CI artifact 上传整个 `dist`。版本升级只改动自有代码时，发版差量从约 102 MB 降到 < 1 MB，且完全离线可用。
 - **运行时共享缓存按工具哈希分版本**：`%LOCALAPPDATA%\MediaAudioExtractor\bin` 下按 `<名称>-<SHA-256前12位>.exe` 存放，跨程序版本复用；兼容旧命名的已校验缓存，不重复拷贝；旁挂 `tools/` 直接读取、不复制，避免双份磁盘占用。
 - **工具清单单一契约**：`src/Core/ToolManifest.cs` 与 `tools/fetch-tools.ps1` 固定同一套版本与 SHA-256，`build.ps1` 在编译前校验两处一致及工具文件哈希，漂移即失败（fail-closed）。
