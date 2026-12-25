@@ -37,6 +37,9 @@ cp /ucrt64/lib/libmp3lame.a /ucrt64/lib/libmpg123.a /ucrt64/lib/libopus.a /ucrt6
 # bsfs/protocols, then we whitelist exactly what the application and yt-dlp
 # need. Internal auto-inserted filters (aresample/aformat/abuffer/...) must
 # be listed explicitly or -af chains and -ar 48000 fail at runtime.
+# NOTE: configure component names can differ from CLI format names and
+# unknown components are silently ignored -- e.g. the 's16le' raw PCM
+# muxer/demuxer must be enabled as 'pcm_s16le'. Gate 2b verifies the result.
 ./configure \
     --prefix="$WORK/install" \
     --enable-static --disable-shared \
@@ -48,8 +51,8 @@ cp /ucrt64/lib/libmp3lame.a /ucrt64/lib/libmpg123.a /ucrt64/lib/libopus.a /ucrt6
     --enable-libmp3lame --enable-libopus \
     --enable-encoder=aac,flac,libmp3lame,libopus,pcm_s16le \
     --enable-decoder=aac,ac3,eac3,alac,ape,dts,flac,mp2,mp3,opus,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,vorbis,wavpack,wmav2,wmalossless \
-    --enable-demuxer=aac,ape,asf,avi,concat,dash,flac,flv,hls,image2,matroska,mov,mp3,mpegts,nut,ogg,wav,wv,s16le,webm \
-    --enable-muxer=ipod,mp3,ogg,wav,flac,matroska,mpegts,s16le,null \
+    --enable-demuxer=aac,ape,asf,avi,concat,flac,flv,hls,image2,matroska,mov,mp3,mpegts,nut,ogg,wav,wv,pcm_s16le,webm \
+    --enable-muxer=ipod,mp3,ogg,wav,flac,matroska,mpegts,pcm_s16le,null \
     --enable-filter=highpass,volume,loudnorm,afade,aresample,aformat,abuffer,abuffersink,anull,asetpts \
     --enable-protocol=file,pipe,http,https,tls,data,subfile \
     --enable-parser=aac,ac3,eac3,dts,flac,h264,hevc,mp3,opus,vp9,av1 \
@@ -88,6 +91,20 @@ for e in aac flac libmp3lame libopus pcm_s16le; do
 done
 for f in highpass volume loudnorm afade aresample aformat; do
     grep -q " $f " "$WORK/filters.txt" || { echo "missing filter: $f" >&2; exit 1; }
+done
+
+# Gate 2b: muxers/demuxers actually compiled in (configure silently ignores
+# unknown component names, so checking configure flags alone is not enough).
+# 's16le' is required by the app's raw PCM pipe (waveform + audition).
+grep -q "CONFIG_PCM_S16LE_MUXER=yes" ffbuild/config.mak || { echo "CONFIG_PCM_S16LE_MUXER disabled" >&2; exit 1; }
+grep -q "CONFIG_PCM_S16LE_DEMUXER=yes" ffbuild/config.mak || { echo "CONFIG_PCM_S16LE_DEMUXER disabled" >&2; exit 1; }
+./ffmpeg.exe -hide_banner -muxers > "$WORK/muxers.txt"
+./ffmpeg.exe -hide_banner -demuxers > "$WORK/demuxers.txt"
+for m in s16le wav ipod mp3 ogg flac matroska mpegts null; do
+    grep -q " $m " "$WORK/muxers.txt" || { echo "missing muxer: $m" >&2; exit 1; }
+done
+for d in s16le wav mov,mp4,m4a,3gp,3g2,mj2 matroska,webm mp3 ogg flac mpegts aac ac3 eac3 ape asf avi concat flv hls image2 nut wv; do
+    grep -q " $d " "$WORK/demuxers.txt" || { echo "missing demuxer: $d" >&2; exit 1; }
 done
 
 # Gate 3: standalone exe, no MinGW runtime DLL dependencies.
