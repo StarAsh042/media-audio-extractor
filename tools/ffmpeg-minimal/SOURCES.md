@@ -2,8 +2,8 @@
 
 本目录的构建脚本用于生成随程序分发的精简版 `ffmpeg.exe`。发布包中的二进制由
 GitHub Actions 工作流 `.github/workflows/ffmpeg-minimal.yml` 构建，发布到固定 Release
-tag `tools/ffmpeg-minimal-7.1-r2`（asset `ffmpeg.exe`，6,010,880 字节，SHA-256
-`DF5F625D8C0DC017C4FB9A0475F10FAD48AC8B59BF8F7748AD0A5F3CCE1171C6`）；
+tag `tools/ffmpeg-minimal-7.1-r3`（asset `ffmpeg.exe`，6,012,928 字节，SHA-256
+`C319F3CF3EB2367E0DABF0DACB718D7923880DEE538B549E4EC70D6796337CF6`）；
 `tools/fetch-tools.ps1` 只从该固定 asset 下载并校验，不从不可信来源获取。
 
 ## 上游源码
@@ -26,7 +26,8 @@ MSYS2 工具链：`msys2/setup-msys2@v2.35.0`（commit `44f5200f40cc9c28b5d3fdc8
 
 脚本会校验 FFmpeg 源码 tarball 的 SHA-256，通过前置静态库目录强制链接 `libmp3lame.a`、
 `libmpg123.a`、`libopus.a` 与 `libwinpthread.a`，执行 `configure --disable-everything` + 白名单
-（完整参数见 `build.sh`），`make` 后进行三层门禁：LGPL 许可文本、业务编码器/滤镜齐全、
+（完整参数见 `build.sh`），`make` 后进行四层门禁：LGPL 许可文本、业务编码器/滤镜齐全、
+muxer/demuxer 在二进制中实际存在（CLI 格式 `s16le` 对应 configure 组件 `pcm_s16le`）、
 无 MinGW 运行时 DLL 依赖；输出 `ffmpeg.exe`、`LICENSE.FFmpeg.txt`（即 `ffmpeg -L` 原文）
 与 `buildconf.txt`。
 

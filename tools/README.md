@@ -12,7 +12,7 @@ powershell -ExecutionPolicy Bypass -File tools\fetch-tools.ps1
 | 文件 | 固定版本来源 | 说明 |
 |---|---|---|
 | `tools\yt-dlp.exe` | [yt-dlp 2026.08.19](https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp.exe) | 解析并下载 1000+ 站点的音视频流（Unlicense） |
-| `tools\ffmpeg.exe`  | [精简 FFmpeg 7.1 LGPL 构建](tools/ffmpeg-minimal/SOURCES.md)（固定 Release asset `tools/ffmpeg-minimal-7.1-r2`） | 转码 / 裁剪 / 生成试听文件（仅含业务需要的编码器与滤镜，全静态链接，无 GPL 组件） |
+| `tools\ffmpeg.exe`  | [精简 FFmpeg 7.1 LGPL 构建](tools/ffmpeg-minimal/SOURCES.md)（固定 Release asset `tools/ffmpeg-minimal-7.1-r3`） | 转码 / 裁剪 / 生成试听文件（仅含业务需要的编码器与滤镜，全静态链接，无 GPL 组件） |
 
 已存在且大小正常时会跳过并校验 SHA-256，加 `-Force` 可强制重新下载。`build.ps1` 在缺少这两个文件时会自动调用本脚本，
 并把校验后的两个工具复制到 `dist\tools/` 与薄 exe 一起发布；版本号与哈希在 `fetch-tools.ps1` 与
