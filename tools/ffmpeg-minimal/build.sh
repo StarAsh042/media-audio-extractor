@@ -31,7 +31,7 @@ cd "ffmpeg-${FFMPEG_VERSION}"
 # so -lmp3lame/-lopus/-lwinpthread resolve to static code instead of DLL imports.
 LIB_DIR="$WORK/staticlibs"
 mkdir -p "$LIB_DIR"
-cp /ucrt64/lib/libmp3lame.a /ucrt64/lib/libopus.a /ucrt64/lib/libwinpthread.a "$LIB_DIR/"
+cp /ucrt64/lib/libmp3lame.a /ucrt64/lib/libmpg123.a /ucrt64/lib/libopus.a /ucrt64/lib/libwinpthread.a "$LIB_DIR/"
 
 # --disable-everything removes all codecs/filters/demuxers/muxers/parsers/
 # bsfs/protocols, then we whitelist exactly what the application and yt-dlp

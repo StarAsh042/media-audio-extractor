@@ -33,6 +33,7 @@ jobs:
             mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-lame
+            mingw-w64-ucrt-x86_64-mpg123
             mingw-w64-ucrt-x86_64-opus
 
       - name: Build minimal ffmpeg and run license/feature gate
