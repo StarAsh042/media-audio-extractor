@@ -50,8 +50,9 @@ cd "ffmpeg-${FFMPEG_VERSION}"
     --pkg-config-flags=--static \
     --extra-ldflags='-static-libgcc -static-libpthread' \
     --extra-libs='/ucrt64/lib/libmp3lame.a /ucrt64/lib/libopus.a' || {
-    echo "configure failed; tail of ffbuild/config.log:" >&2
-    tail -60 ffbuild/config.log >&2
+    echo "configure failed; errors from ffbuild/config.log:" >&2
+    grep -n -i -E 'error:|failed|undefined reference|cannot find|not found' ffbuild/config.log | tail -40 >&2
+    tail -20 ffbuild/config.log >&2
     exit 1
 }
 
