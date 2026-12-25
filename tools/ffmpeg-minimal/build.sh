@@ -48,7 +48,7 @@ cd "ffmpeg-${FFMPEG_VERSION}"
     --enable-parser=aac,ac3,eac3,dts,flac,h264,hevc,mp3,opus,vp9,av1 \
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
     --pkg-config-flags=--static \
-    --extra-ldflags='-static -static-libgcc -static-libpthread'
+    --extra-ldflags='-static-libgcc -static-libpthread -Wl,-Bstatic -lmp3lame -lopus -Wl,-Bdynamic'
 
 make -j"$(nproc)"
 
