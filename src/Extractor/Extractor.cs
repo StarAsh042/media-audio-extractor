@@ -73,7 +73,9 @@ namespace MediaAudioExtractor
             int rate = dur > 900 ? 22050 : 44100;
             string wav = NewPreviewWavPath(workDir);
             EmitStatus("正在解码并绘制波形（" + rate / 1000 + " kHz 单声道）…");
-            float[] peaks = DecodeWithPeaks(src, wav, rate, PeakBuckets, dur, token, onProgress);
+            bool cacheHit;
+            float[] peaks = DecodeWithPeaksCached(src, wav, rate, PeakBuckets, dur, token, onProgress,
+                                                  out cacheHit);
             token.ThrowIfCancellationRequested();
 
             // 完整音频保存到用户目录（中文/空格路径由 .NET 处理，不交给外部程序）
@@ -95,6 +97,7 @@ namespace MediaAudioExtractor
             s.Duration = dur;
             s.FormatNote = DetectFormatNote(src);
             s.Peaks = peaks;
+            s.CacheHit = cacheHit;
             return s;
         }
 
@@ -214,7 +217,9 @@ namespace MediaAudioExtractor
             int rate = dur > 900 ? 22050 : 44100;
             string wav = NewPreviewWavPath(workDir);
             EmitStatus("正在解码并绘制波形（" + rate / 1000 + " kHz 单声道）…");
-            float[] peaks = DecodeWithPeaks(src, wav, rate, PeakBuckets, dur, token, onProgress);
+            bool cacheHit;
+            float[] peaks = DecodeWithPeaksCached(src, wav, rate, PeakBuckets, dur, token, onProgress,
+                                                  out cacheHit);
             token.ThrowIfCancellationRequested();
 
             AudioSession s = new AudioSession();
@@ -225,6 +230,7 @@ namespace MediaAudioExtractor
             s.Duration = dur;
             s.FormatNote = DetectFormatNote(path);
             s.Peaks = peaks;
+            s.CacheHit = cacheHit;
             return s;
         }
 
@@ -399,6 +405,69 @@ namespace MediaAudioExtractor
         }
 
         /// <summary>
+        /// 带持久化缓存的波形解码：命中时跳过 ffmpeg 全文件解码，仅物化预览 WAV；
+        /// 未命中走原解码链并 best-effort 写入缓存（缓存故障绝不影响主流程）。
+        /// </summary>
+        public float[] DecodeWithPeaksCached(string src, string wavPath, int rate, int buckets,
+                                             double duration, CancellationToken token,
+                                             Action<double, float[], double> onProgress,
+                                             out bool cacheHit)
+        {
+            cacheHit = false;
+            string key = null;
+            float[] cached;
+            if (PreviewCache.TryGet(src, rate, buckets, duration, out cached, out key))
+            {
+                if (onProgress != null) { onProgress(duration, null, 0); }
+                token.ThrowIfCancellationRequested();
+                if (PreviewCache.Materialize(key, wavPath))
+                {
+                    cacheHit = true;
+                    EmitLog("命中波形缓存，跳过 ffmpeg 全文件解码。");
+                    if (onProgress != null) { onProgress(duration, cached, 1); }
+                    return cached;
+                }
+            }
+
+            float[] peaks = DecodeWithPeaks(src, wavPath, rate, buckets, duration, token, onProgress);
+            try
+            {
+                string now = PreviewCache.ComputeKey(src, rate, buckets, duration);
+                if (string.IsNullOrEmpty(key) || key == now)
+                {
+                    PreviewCache.Put(src, rate, buckets, duration, peaks, wavPath, now);
+                }
+            }
+            catch (Exception) { }
+            return peaks;
+        }
+
+        /// <summary>
+        /// 后台预热：为长音频预先填充波形缓存。失败/取消均静默返回 false，不影响界面。
+        /// </summary>
+        public static bool WarmPreviewCache(string src, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(src) || !File.Exists(src)) { return false; }
+            double dur = ProbeDuration(src, token);
+            if (dur < Limits.MinClipSeconds) { return false; }
+            int rate = dur > 900 ? 22050 : 44100;
+            float[] cached;
+            string key;
+            if (PreviewCache.TryGet(src, rate, PeakBuckets, dur, out cached, out key)) { return true; }
+            using (Workspace ws = Workspace.Create("warm"))
+            {
+                string wav = Path.Combine(ws.Dir, "preview.wav");
+                Extractor ex = new Extractor();
+                bool hit;
+                ex.DecodeWithPeaksCached(src, wav, rate, PeakBuckets, dur, token, null, out hit);
+                // DecodeWithPeaksCached 首次只负责填充缓存；回读校验确认条目确实可命中
+                float[] check;
+                return PreviewCache.TryGet(src, rate, PeakBuckets, dur, out check, out key);
+            }
+        }
+
+        /// <summary>
         /// 一次 ffmpeg 调用同时做两件事：
         ///   · 把 16bit 单声道 PCM 写到 stdout —— 供「边解码边算包络」，实现渐进绘制
         ///   · 写出 WAV 文件 —— 供后续放大时按区间快速读取波形
@@ -489,7 +558,7 @@ namespace MediaAudioExtractor
                             }
                             done += frames;
 
-                            if (onProgress != null && sw.ElapsedMilliseconds - lastPost >= 150)
+                            if (onProgress != null && sw.ElapsedMilliseconds - lastPost >= 80)
                             {
                                 lastPost = sw.ElapsedMilliseconds;
                                 double frac = done / (double)totalSamples;

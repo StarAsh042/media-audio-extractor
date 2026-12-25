@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -46,6 +48,8 @@ namespace MediaAudioExtractor
 
         private void BeginJob(CancellationTokenSource cts, string kind)
         {
+            CancelPrefetch();
+            if (_prefetchTimer != null) { _prefetchTimer.Stop(); }
             _jobCts = cts;
             _jobKind = kind;
             _busy = true;
@@ -312,6 +316,7 @@ namespace MediaAudioExtractor
         private void BeginProgressiveWave(double dur)
         {
             if (!Limits.IsValidClipDuration(dur)) { return; }
+            _decodeClock = Stopwatch.StartNew();
             _wave.ResetView(dur);
             _wave.Peaks = new float[Extractor.PeakBuckets];
             _wave.DecodedFraction = 0;
@@ -350,7 +355,13 @@ namespace MediaAudioExtractor
             if (pct < 0) { pct = 0; }
             if (pct > 100) { pct = 100; }
             SetProgress(pct);
-            SetDownStatus("正在解码并绘制波形 " + pct + "%");
+            string eta = "";
+            if (_decodeClock != null && fraction > 0.02 && fraction < 0.99)
+            {
+                double left = _decodeClock.Elapsed.TotalSeconds * (1.0 - fraction) / fraction;
+                if (left >= 1) { eta = "，预计剩余 " + Fmt.Clock(left); }
+            }
+            SetDownStatus("正在解码并绘制波形 " + pct + "%" + eta);
         }
 
         private void FinishDownload(AudioSession s, float[] peaks, bool local)
@@ -358,7 +369,7 @@ namespace MediaAudioExtractor
             _session = s;
             SetProgressMarquee(false);
             SetProgressValue(100);
-            SetDownStatus(local ? "载入完成" : "下载完成");
+            SetDownStatus(local ? (s.CacheHit ? "载入完成（缓存命中）" : "载入完成") : "下载完成");
 
             string error = _player.Open(s.PlaybackPath, s.Duration);
             _playerReady = (error == null);
@@ -408,9 +419,67 @@ namespace MediaAudioExtractor
 
             SetExportStatus((local ? "本地文件时长 " : "源文件时长 ") + Fmt.Clock(s.Duration) +
                                     "，格式 " + s.FormatNote + "。拖动波形上的黄色操作杆选择要裁剪的片段。");
-            AppendLog("✔ 试听文件就绪，可播放并拖动选区。");
+            AppendLog(s.CacheHit ? "✔ 试听文件就绪（波形缓存命中），可播放并拖动选区。"
+                                 : "✔ 试听文件就绪，可播放并拖动选区。");
             StartAverageSpectrum(s);
             RefreshUiState();
+        }
+
+        // ---------------- 本地长音频：空闲时后台预热波形缓存 ----------------
+        private void CancelPrefetch()
+        {
+            lock (_prefetchLock)
+            {
+                foreach (KeyValuePair<string, CancellationTokenSource> kv in _prefetchJobs)
+                {
+                    try { kv.Value.Cancel(); } catch (Exception) { }
+                }
+                _prefetchJobs.Clear();
+            }
+        }
+
+        private void SchedulePrefetch()
+        {
+            if (_busy || _closing || IsDisposed) { return; }
+            string local = SourceInput.ResolveLocalFile(_txtUrl.Text.Trim());
+            if (local == null || !File.Exists(local)) { return; }
+            try
+            {
+                double dur = Extractor.ProbeDuration(local);
+                if (dur <= 300) { return; }
+                int rate = dur > 900 ? 22050 : 44100;
+                float[] cached;
+                string key;
+                if (PreviewCache.TryGet(local, rate, Extractor.PeakBuckets, dur, out cached, out key))
+                { return; }
+            }
+            catch (Exception) { return; }
+
+            CancellationTokenSource cts = new CancellationTokenSource();
+            lock (_prefetchLock)
+            {
+                if (_prefetchJobs.ContainsKey(local)) { try { cts.Dispose(); } catch (Exception) { } return; }
+                _prefetchJobs[local] = cts;
+            }
+            Thread t = new Thread(new ThreadStart(delegate { RunPrefetch(local, cts); }));
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        private void RunPrefetch(string local, CancellationTokenSource cts)
+        {
+            try { Extractor.WarmPreviewCache(local, cts.Token); }
+            catch (Exception) { }
+            finally
+            {
+                lock (_prefetchLock)
+                {
+                    CancellationTokenSource cur;
+                    if (_prefetchJobs.TryGetValue(local, out cur) && ReferenceEquals(cur, cts))
+                    { _prefetchJobs.Remove(local); }
+                }
+                try { cts.Dispose(); } catch (Exception) { }
+            }
         }
     }
 }

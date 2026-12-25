@@ -31,6 +31,11 @@ namespace MediaAudioExtractor
         private readonly Extractor _engine = new Extractor();
         private readonly Player _player = new Player();
         private readonly System.Windows.Forms.Timer _ticker = new System.Windows.Forms.Timer();
+        private System.Windows.Forms.Timer _prefetchTimer;
+        private readonly Dictionary<string, CancellationTokenSource> _prefetchJobs =
+            new Dictionary<string, CancellationTokenSource>();
+        private readonly object _prefetchLock = new object();
+        private Stopwatch _decodeClock;
 
         private AudioSession _session;
         private Workspace _sessionWs;
@@ -79,6 +84,20 @@ namespace MediaAudioExtractor
 
             // 输入是本地文件还是网址，决定按钮文案、音质与「下载视频」是否可用
             _txtUrl.TextChanged += delegate(object s, EventArgs e) { RefreshUiState(); };
+            // 本地长音频路径稳定 600 ms 后，后台预热波形缓存（不改 _busy、不开放按钮）
+            _prefetchTimer = new System.Windows.Forms.Timer();
+            _prefetchTimer.Interval = 600;
+            _prefetchTimer.Tick += delegate(object s, EventArgs e)
+            {
+                _prefetchTimer.Stop();
+                SchedulePrefetch();
+            };
+            _txtUrl.TextChanged += delegate(object s, EventArgs e)
+            {
+                CancelPrefetch();
+                _prefetchTimer.Stop();
+                _prefetchTimer.Start();
+            };
 
             string def = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
             if (string.IsNullOrEmpty(def) || !Directory.Exists(def))
@@ -367,6 +386,8 @@ namespace MediaAudioExtractor
                 if (r != DialogResult.Yes) { e.Cancel = true; return; }
             }
             _closing = true;
+            CancelPrefetch();
+            if (_prefetchTimer != null) { _prefetchTimer.Stop(); }
             CancelActiveJob();
             _ticker.Stop();
             try { _player.Close(); } catch (Exception) { }
