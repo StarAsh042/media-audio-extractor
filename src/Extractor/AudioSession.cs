@@ -29,5 +29,6 @@ namespace MediaAudioExtractor
         public double Duration;      // 秒
         public string FormatNote;    // 例如 "m4a / 110 kbps"
         public float[] Peaks;        // 解码时顺带算好的整段包络（无需再读一遍 WAV）
+        public bool CacheHit;        // true = 本次波形与预览 WAV 由持久化缓存直接命中
     }
 }

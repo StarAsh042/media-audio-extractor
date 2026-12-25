@@ -6,6 +6,7 @@
 
 ### 变更
 
+- **持久化波形/预览缓存与渐进体验优化**：新增 `src/Extractor/PreviewCache.cs`，按源文件内容指纹（首尾 64 KiB + 长度 + mtime + 采样率/桶数/ffmpeg 哈希）缓存峰值包络与单声道预览 WAV；长音频再次载入直接命中，跳过整段 ffmpeg 解码（42 分钟 m4a 实测冷载入约 8 秒、热载入约 0.3 秒，峰值与 WAV 字节完全一致）。进度回调 150ms → 80ms 并增加预计剩余时间；网址栏输入长音频路径空闲 600ms 后单飞后台预热；缓存最多 8 条 / 2 GB / 30 天，按访问时间淘汰并保护锁定条目，损坏、不可写或不可硬链接时自动降级为直接解码。
 - **ffmpeg 改为自建精简 LGPL 静态构建**：由 CI（MSYS2 UCRT64）从 FFmpeg 7.1 固定源码构建，仅保留业务所需编码器（aac/flac/libmp3lame/libopus/pcm_s16le）与滤镜（highpass/volume/loudnorm/afade 及自动插入滤镜），全静态链接、无 MinGW 运行时 DLL 依赖、不引入 GPL 组件；`ffmpeg.exe` 从 87.6 MB 降到 6.0 MB，发布目录合计从约 106 MB 降到约 23 MB。许可由 GPL 变为 **LGPL 2.1 或更高版本**，随包提供 `tools/LICENSE.FFmpeg.txt` 与可复现构建脚本（`tools/ffmpeg-minimal/`）；构建门禁同时校验 LGPL 许可文本、编解码器/滤镜齐全与无运行时 DLL 依赖。
 - **低风险清理**：移除无引用的 `Limits.MaxFadeSeconds` 死常量，精简三个文件中的模板 `using`。
 - **工具改为旁挂分发，exe 瘦身至 < 1 MB**：`yt-dlp.exe` 与 `ffmpeg.exe` 不再内嵌为 Win32 资源，构建时复制到 `dist\tools` 与 `MediaAudioExtractor.exe` 一起发布；CI artifact 上传整个 `dist`。版本升级只改动自有代码时，发版差量从约 102 MB 降到 < 1 MB，且完全离线可用。
@@ -21,6 +22,8 @@
 
 - 环境变量 `MEDIA_AUDIO_EXTRACTOR_TOOLS_DIR`：指向已校验工具目录，优先于旁挂与缓存，便于离线/企业部署。
 - 命令行 `--cli --install-tools [--tools-dir <目录>]`：把已校验工具安装到用户级共享缓存，不联网。
+- 环境变量 `MEDIA_AUDIO_EXTRACTOR_CACHE_DIR` 与命令行 `--preview-cache-dir <目录>`、`--warm-preview-cache <本地文件>`、`--clear-preview-cache`：控制波形缓存位置、预热与清理。
+- 自检新增 6 组缓存用例（淘汰与锁保护、坏目录降级、命中一致性、篡改与损坏降级、异路径内容指纹与 mtime 失效、后台预热），`--selftest` 21 项、`--selftest --media` 30 项。
 
 ## [2.0.0] - 2026-12-24
 

@@ -37,6 +37,26 @@ namespace MediaAudioExtractor
 
             Dictionary<string, string> o = ParseArgs(args);
 
+            string cacheDirOverride = Get(o, "preview-cache-dir");
+            if (!string.IsNullOrEmpty(cacheDirOverride))
+            {
+                Environment.SetEnvironmentVariable("MEDIA_AUDIO_EXTRACTOR_CACHE_DIR", cacheDirOverride);
+            }
+            if (o.ContainsKey("clear-preview-cache"))
+            {
+                int removed = PreviewCache.Clear();
+                Console.WriteLine("已清理波形缓存条目：" + removed + "  目录：" + PreviewCache.CacheDir);
+                return 0;
+            }
+            if (o.ContainsKey("warm-preview-cache"))
+            {
+                string error;
+                string src = ResolveLocalArg(Get(o, "warm-preview-cache"), out error);
+                if (src == null) { Console.WriteLine("错误: " + error); return 2; }
+                bool ready = Extractor.WarmPreviewCache(src, CancellationToken.None);
+                Console.WriteLine(ready ? "波形缓存已就绪：" + src : "波形缓存未就绪：" + src);
+                return ready ? 0 : 1;
+            }
             if (o.ContainsKey("install-tools")) { return DoInstallTools(o); }
             if (o.ContainsKey("peaks")) { return DoPeaks(o); }
             if (o.ContainsKey("preview")) { return DoPreview(o); }
@@ -54,6 +74,8 @@ namespace MediaAudioExtractor
             Console.WriteLine("  --cli --preview <本地文件> --wav <输出.wav> [--rate 44100]");
             Console.WriteLine("  --cli --peaks <wav> [--buckets 1000]");
             Console.WriteLine("  --install-tools [--tools-dir <目录>]  # 将已校验工具装入用户级共享缓存");
+            Console.WriteLine("  --clear-preview-cache [--preview-cache-dir <目录>]  # 清理持久化波形缓存");
+            Console.WriteLine("  --warm-preview-cache <本地文件> [--preview-cache-dir <目录>]  # 后台预热波形缓存");
             Console.WriteLine("  --selftest [--media] [--selftest-out <报告路径>]");
             Console.WriteLine("  格式与码率：mp3 128/192/320（默认 192）、m4a 128/192/256（兼容源且无滤镜可直通）、");
             Console.WriteLine("              wav、flac（无损，不支持 --bitrate）、opus 64/96/128/160（默认 128）kbps");

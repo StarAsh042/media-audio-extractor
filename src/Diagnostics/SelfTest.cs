@@ -597,6 +597,74 @@ namespace MediaAudioExtractor
                 finally { try { Directory.Delete(tmp, true); } catch (Exception) { } }
             });
 
+            // ---------------- 纯逻辑：持久化波形缓存淘汰与降级 ----------------
+            RunCase(report, "缓存：Prune 淘汰与锁保护", delegate
+            {
+                string root = NewTempDir();
+                string prev = SetCacheDir(root);
+                try
+                {
+                    DateTime baseTime = DateTime.UtcNow.AddDays(-35);
+                    for (int i = 0; i < 10; i++)
+                    {
+                        MakeDummyEntry(root, "key" + i.ToString("D2"), baseTime.AddMinutes(i));
+                    }
+                    string locked = Path.Combine(root, "key02");
+                    string lockFile = Path.Combine(locked, ".lock");
+                    using (FileStream fs = new FileStream(lockFile, FileMode.Open, FileAccess.ReadWrite,
+                                                          FileShare.None))
+                    {
+                        PreviewCache.Prune();
+                        True(Directory.Exists(locked), "被锁定的条目不得被淘汰");
+                        True(Directory.GetDirectories(root).Length <= 9, "淘汰至上限附近");
+                        string k0 = Path.Combine(root, "key00");
+                        string detail = Directory.Exists(k0)
+                            ? ("key00 访问时间 " + Directory.GetLastAccessTimeUtc(k0).ToString("o") +
+                               "，期望 < " + DateTime.UtcNow.AddDays(-30).ToString("o"))
+                            : "key00 已删除";
+                        True(!Directory.Exists(Path.Combine(root, "key00")),
+                             "最旧未锁定条目已淘汰（剩余 " + Directory.GetDirectories(root).Length +
+                             " 条，" + detail + "）");
+                    }
+                    PreviewCache.Prune();
+                    True(Directory.GetDirectories(root).Length <= 8, "释放锁后收敛到 8 条以内");
+                }
+                finally
+                {
+                    SetCacheDir(prev);
+                    try { Directory.Delete(root, true); } catch (Exception) { }
+                }
+            });
+
+            RunCase(report, "缓存：坏目录降级与 Clear", delegate
+            {
+                string root = NewTempDir();
+                string badFile = Path.Combine(root, "not-a-dir");
+                File.WriteAllText(badFile, "x");
+                string prev = SetCacheDir(badFile);
+                try
+                {
+                    float[] p;
+                    string k;
+                    True(!PreviewCache.TryGet(root, 22050, 256, 1.0, out p, out k), "坏目录 TryGet 返回 false");
+                    PreviewCache.Put(root, 22050, 256, 1.0, new float[256], root, null);
+                    PreviewCache.Prune();
+                    Eq(0, PreviewCache.Clear(), "坏目录 Clear 返回 0");
+                }
+                finally { SetCacheDir(prev); try { Directory.Delete(root, true); } catch (Exception) { } }
+
+                string good = NewTempDir();
+                prev = SetCacheDir(good);
+                try
+                {
+                    MakeDummyEntry(good, "aaaa", DateTime.UtcNow);
+                    MakeDummyEntry(good, "bbbb", DateTime.UtcNow);
+                    Eq(2, PreviewCache.Clear(), "Clear 删除 2 个条目");
+                    Eq(0, Directory.GetDirectories(good).Length, "Clear 后目录为空");
+                }
+                finally { SetCacheDir(prev); try { Directory.Delete(good, true); } catch (Exception) { } }
+            });
+
             // ---------------- 媒体链路（--media） ----------------
             if (media)
             {
@@ -735,6 +803,124 @@ namespace MediaAudioExtractor
                         }
                     });
 
+                    string cacheRoot = NewTempDir();
+                    string cachePrev = SetCacheDir(cacheRoot);
+                    try
+                    {
+                        RunCase(report, "缓存：命中一致性与内容指纹", delegate
+                        {
+                            Tools.Ensure();
+                            Extractor ex = new Extractor();
+                            double dur = Extractor.ProbeDuration(wav);
+                            string w1 = Path.Combine(mediaDir, "cache-1.wav");
+                            string w2 = Path.Combine(mediaDir, "cache-2.wav");
+                            bool h1, h2;
+                            float[] p1 = ex.DecodeWithPeaksCached(wav, w1, 22050, 256, dur,
+                                                                  CancellationToken.None, null, out h1);
+                            int hitBefore = PreviewCache.Hits;
+                            float[] p2 = ex.DecodeWithPeaksCached(wav, w2, 22050, 256, dur,
+                                                                  CancellationToken.None, null, out h2);
+                            True(!h1, "首次解码未命中");
+                            True(h2, "同内容再次载入命中缓存");
+                            Eq(hitBefore + 1, PreviewCache.Hits, "命中计数递增");
+                            Eq(256, p1.Length, "首次峰值 256 桶");
+                            Eq(256, p2.Length, "命中峰值 256 桶");
+                            for (int i = 0; i < 256; i++)
+                            {
+                                if (Math.Abs(p1[i] - p2[i]) > 1e-6)
+                                { throw new Exception("峰值逐桶误差超限 @ " + i); }
+                            }
+                            byte[] b1 = File.ReadAllBytes(w1);
+                            byte[] b2 = File.ReadAllBytes(w2);
+                            Eq(b1.Length, b2.Length, "缓存 WAV 字节数一致");
+                            for (int i = 0; i < b1.Length; i++)
+                            {
+                                if (b1[i] != b2[i]) { throw new Exception("缓存 WAV 字节不一致 @ " + i); }
+                            }
+                        });
+
+                        RunCase(report, "缓存：篡改与损坏降级", delegate
+                        {
+                            Tools.Ensure();
+                            Extractor ex = new Extractor();
+                            double dur = Extractor.ProbeDuration(wav);
+                            string key = PreviewCache.ComputeKey(wav, 22050, 256, dur);
+                            string entry = Path.Combine(cacheRoot, key);
+                            True(Directory.Exists(entry), "缓存条目存在");
+
+                            byte[] raw = File.ReadAllBytes(Path.Combine(entry, "peaks.bin"));
+                            // 写入 NaN：只翻转首个最低位字节仍可能是合法浮点，无法保证检出
+                            raw[0] = 0x00; raw[1] = 0x00; raw[2] = 0xC0; raw[3] = 0x7F;
+                            File.WriteAllBytes(Path.Combine(entry, "peaks.bin"), raw);
+                            float[] p; string k;
+                            True(!PreviewCache.TryGet(wav, 22050, 256, dur, out p, out k), "篡改 peaks.bin 被拒绝");
+                            True(!Directory.Exists(entry), "损坏条目已移除");
+                            bool h;
+                            float[] rebuilt = ex.DecodeWithPeaksCached(wav, Path.Combine(mediaDir, "cache-3.wav"),
+                                                                       22050, 256, dur, CancellationToken.None,
+                                                                       null, out h);
+                            True(!h && rebuilt.Length == 256, "损坏后回退直接解码并重建缓存");
+
+                            entry = Path.Combine(cacheRoot, PreviewCache.ComputeKey(wav, 22050, 256, dur));
+                            using (FileStream fs = new FileStream(Path.Combine(entry, "preview.wav"),
+                                                                  FileMode.Open, FileAccess.Write))
+                            { fs.SetLength(100); }
+                            True(!PreviewCache.TryGet(wav, 22050, 256, dur, out p, out k), "截断 WAV 被拒绝");
+
+                            entry = Path.Combine(cacheRoot, PreviewCache.ComputeKey(wav, 22050, 256, dur));
+                            Directory.CreateDirectory(entry);
+                            File.WriteAllText(Path.Combine(entry, "meta.txt"), "key=wrong\nffmpeg=bad");
+                            True(!PreviewCache.TryGet(wav, 22050, 256, dur, out p, out k), "篡改 meta.txt 被拒绝");
+                        });
+
+                        RunCase(report, "缓存：异路径同内容命中与 mtime 失效", delegate
+                        {
+                            Tools.Ensure();
+                            Extractor ex = new Extractor();
+                            double dur = Extractor.ProbeDuration(wav);
+                            bool seeded;
+                            ex.DecodeWithPeaksCached(wav, Path.Combine(mediaDir, "cache-seed.wav"),
+                                                     22050, 256, dur, CancellationToken.None, null, out seeded);
+                            True(!seeded, "异路径用例先建立基准缓存");
+                            string copy = Path.Combine(mediaDir, "cache-copy.wav");
+                            File.Copy(wav, copy, true);
+                            File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(wav));
+                            Eq(PreviewCache.ComputeKey(wav, 22050, 256, dur),
+                               PreviewCache.ComputeKey(copy, 22050, 256, dur), "异路径同内容指纹一致");
+                            bool h;
+                            ex.DecodeWithPeaksCached(copy, Path.Combine(mediaDir, "cache-4.wav"),
+                                                     22050, 256, dur, CancellationToken.None, null, out h);
+                            True(h, "异路径同内容命中缓存");
+                            File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(wav).AddSeconds(10));
+                            True(PreviewCache.ComputeKey(wav, 22050, 256, dur) !=
+                                 PreviewCache.ComputeKey(copy, 22050, 256, dur), "修改 mtime 后指纹变化");
+                            ex.DecodeWithPeaksCached(copy, Path.Combine(mediaDir, "cache-5.wav"),
+                                                     22050, 256, dur, CancellationToken.None, null, out h);
+                            True(!h, "修改 mtime 后未命中");
+                        });
+
+                        RunCase(report, "缓存：后台预热", delegate
+                        {
+                            Tools.Ensure();
+                            True(PreviewCache.Clear() >= 0, "清空测试缓存目录");
+                            double dur = Extractor.ProbeDuration(wav);
+                            int warmRate = dur > 900 ? 22050 : 44100;
+                            int buckets = Extractor.PeakBuckets;
+                            True(Extractor.WarmPreviewCache(wav, CancellationToken.None), "预热成功");
+                            bool h;
+                            Extractor ex = new Extractor();
+                            float[] p = ex.DecodeWithPeaksCached(wav, Path.Combine(mediaDir, "cache-6.wav"),
+                                                                 warmRate, buckets, dur, CancellationToken.None,
+                                                                 null, out h);
+                            True(h && p.Length == buckets, "预热后直接命中");
+                        });
+                    }
+                    finally
+                    {
+                        SetCacheDir(cachePrev);
+                        try { Directory.Delete(cacheRoot, true); } catch (Exception) { }
+                    }
+
                     RunCase(report, "媒体：取消导出无残留", delegate
                     {
                         Tools.Ensure();
@@ -865,6 +1051,25 @@ namespace MediaAudioExtractor
             string dir = Path.Combine(Path.GetTempPath(), "mae-selftest-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(dir);
             return dir;
+        }
+
+        private static string SetCacheDir(string dir)
+        {
+            string prev = Environment.GetEnvironmentVariable("MEDIA_AUDIO_EXTRACTOR_CACHE_DIR");
+            Environment.SetEnvironmentVariable("MEDIA_AUDIO_EXTRACTOR_CACHE_DIR", dir);
+            return prev;
+        }
+
+        private static string MakeDummyEntry(string root, string key, DateTime access)
+        {
+            string d = Path.Combine(root, key);
+            Directory.CreateDirectory(d);
+            File.WriteAllText(Path.Combine(d, "meta.txt"), "key=" + key);
+            File.WriteAllBytes(Path.Combine(d, "preview.wav"), new byte[1024]);
+            File.WriteAllBytes(Path.Combine(d, "peaks.bin"), new byte[4]);
+            File.WriteAllText(Path.Combine(d, ".lock"), "lock");
+            Directory.SetLastAccessTimeUtc(d, access);
+            return d;
         }
 
         private static void WriteWav(string path, int rate, int channels, short[] samples)

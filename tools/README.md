@@ -24,6 +24,13 @@ powershell -ExecutionPolicy Bypass -File tools\fetch-tools.ps1
 2. 与 `MediaAudioExtractor.exe` 同级的 `tools/` 目录；
 3. 用户级共享缓存 `%LOCALAPPDATA%\MediaAudioExtractor\bin`（按工具哈希分版本，可跨程序版本复用）。
 
+## 波形/预览缓存
+
+程序在 `%LOCALAPPDATA%\MediaAudioExtractor\cache` 保存派生波形数据（峰值包络 + 单声道预览 WAV），
+以源文件内容指纹为键，可用 `MEDIA_AUDIO_EXTRACTOR_CACHE_DIR` 或 `--preview-cache-dir` 覆盖；
+`--warm-preview-cache <本地文件>` 预热、`--clear-preview-cache` 清理。
+该目录可随时整体删除，不影响原始音频或导出结果。
+
 ## 许可证提示
 
 - **yt-dlp**：The Unlicense（公有领域）。

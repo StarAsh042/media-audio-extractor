@@ -16,8 +16,9 @@ namespace MediaAudioExtractor
             return ReadPeaksRange(path, 0, -1, buckets, out seconds, out ok);
         }
 
-        private static bool OpenWav(string path, out FileStream fs, out int rate, out int channels,
-                                    out long totalSamples, out long dataOffset)
+        /// <summary>打开 16-bit PCM WAV 并定位数据区；供缓存校验复用。</summary>
+        internal static bool OpenWav(string path, out FileStream fs, out int rate, out int channels,
+                                     out long totalSamples, out long dataOffset)
         {
             fs = null; rate = 44100; channels = 1; totalSamples = 0; dataOffset = -1;
             try
