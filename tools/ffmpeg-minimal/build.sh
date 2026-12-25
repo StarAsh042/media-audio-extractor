@@ -48,7 +48,12 @@ cd "ffmpeg-${FFMPEG_VERSION}"
     --enable-parser=aac,ac3,eac3,dts,flac,h264,hevc,mp3,opus,vp9,av1 \
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
     --pkg-config-flags=--static \
-    --extra-ldflags='-static-libgcc -static-libpthread -Wl,-Bstatic -lmp3lame -lopus -Wl,-Bdynamic'
+    --extra-ldflags='-static-libgcc -static-libpthread' \
+    --extra-libs='/ucrt64/lib/libmp3lame.a /ucrt64/lib/libopus.a' || {
+    echo "configure failed; tail of ffbuild/config.log:" >&2
+    tail -60 ffbuild/config.log >&2
+    exit 1
+}
 
 make -j"$(nproc)"
 
