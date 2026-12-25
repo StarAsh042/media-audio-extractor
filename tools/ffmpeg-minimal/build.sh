@@ -48,8 +48,8 @@ cd "ffmpeg-${FFMPEG_VERSION}"
     --enable-parser=aac,ac3,eac3,dts,flac,h264,hevc,mp3,opus,vp9,av1 \
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
     --pkg-config-flags=--static \
-    --extra-ldflags='-static-libgcc -static-libpthread' \
-    --extra-libs='/ucrt64/lib/libmp3lame.a /ucrt64/lib/libopus.a' || {
+    --extra-ldflags='-static-libgcc' \
+    --extra-libs='/ucrt64/lib/libmp3lame.a /ucrt64/lib/libopus.a /ucrt64/lib/libwinpthread.a' || {
     echo "configure failed; errors from ffbuild/config.log:" >&2
     grep -n -i -E 'error:|failed|undefined reference|cannot find|not found' ffbuild/config.log | tail -40 >&2
     tail -20 ffbuild/config.log >&2
