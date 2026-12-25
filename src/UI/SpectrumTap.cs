@@ -17,8 +17,8 @@ namespace MediaAudioExtractor
         /// <summary>FFT 窗长：44.1kHz 下约 46ms，兼顾低频分辨率与瞬态响应。</summary>
         public const int FftSize = 2048;
 
-        private const double BandLowHz = 20.0;
-        private const double BandHighHz = 20000.0;
+        public const double BandLowHz = 20.0;
+        public const double BandHighHz = 20000.0;
 
         /// <summary>
         /// 取样 <paramref name="sec"/> 时刻的频段幅度（线性）。

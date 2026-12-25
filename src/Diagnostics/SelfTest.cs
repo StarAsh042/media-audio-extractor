@@ -292,6 +292,33 @@ namespace MediaAudioExtractor
                 Eq("01:05", WaveformView.TickLabel(65, 10), "整秒标签");
             });
 
+            // ---------------- 纯逻辑：RESPONSE 对数频率刻度 ----------------
+            RunCase(report, "KxPaint.Response 频率刻度映射", delegate
+            {
+                True(KxPaint.ResponseTicksHz.Length == 5, "5 个关键刻度");
+                Eq("20", KxPaint.ResponseTickLabel(20), "20 Hz 标签");
+                Eq("100", KxPaint.ResponseTickLabel(100), "100 Hz 标签");
+                Eq("1k", KxPaint.ResponseTickLabel(1000), "1 kHz 标签");
+                Eq("5k", KxPaint.ResponseTickLabel(5000), "5 kHz 标签");
+                Eq("20k", KxPaint.ResponseTickLabel(20000), "20 kHz 标签");
+                Eq(0.0, KxPaint.ResponseT(20), "20 Hz 在左端");
+                Eq(1.0, KxPaint.ResponseT(20000), "20 kHz 在右端");
+                True(Math.Abs(KxPaint.ResponseT(100) - 0.2330) < 1e-3, "100 Hz 位置");
+                True(Math.Abs(KxPaint.ResponseT(1000) - 0.5663) < 1e-3, "1 kHz 位置在中点右侧");
+                True(Math.Abs(KxPaint.ResponseT(5000) - 0.7993) < 1e-3, "5 kHz 位置");
+                double prev = 0;
+                for (int i = 0; i < SpectrumTap.Bands; i++)
+                {
+                    double hz = KxPaint.ResponseBandCenterHz(i);
+                    double t = KxPaint.ResponseT(hz);
+                    True(hz > prev, "频段中心频率递增 #" + i);
+                    True(t >= 0 && t <= 1, "频段位置在 0..1 #" + i);
+                    prev = hz;
+                }
+                True(KxPaint.ResponseBandCenterHz(0) > SpectrumTap.BandLowHz, "首段中心高于 20 Hz");
+                True(KxPaint.ResponseBandCenterHz(SpectrumTap.Bands - 1) < SpectrumTap.BandHighHz, "末段中心低于 20 kHz");
+            });
+
             // ---------------- 纯逻辑：格式表 / 导出参数校验 ----------------
             RunCase(report, "AudioFormats 统一格式表", delegate
             {
